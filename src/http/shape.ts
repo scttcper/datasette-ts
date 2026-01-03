@@ -26,8 +26,11 @@ export function applyShape(options: {
     case "array":
       return { body: rows, isWrapped: false };
     case "arrayfirst":
+      if (columns.length === 0) {
+        return { body: [], isWrapped: false };
+      }
       return {
-        body: rows.map((row) => row[columns[0]]),
+        body: rows.map((row) => row[columns[0]!]),
         isWrapped: false,
       };
     case "object": {
@@ -36,7 +39,7 @@ export function applyShape(options: {
       rows.forEach((row, index) => {
         const value =
           keys.length === 1
-            ? row[keys[0]]
+            ? row[keys[0]!]
             : keys.map((key) => row[key]).join(",");
         const key = value == null ? String(index) : String(value);
         keyed[key] = row;

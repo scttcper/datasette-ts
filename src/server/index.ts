@@ -4,6 +4,7 @@ type BunGlobal = {
 
 export async function startServer(options: {
   registry: import("../core/registry.js").DatabaseRegistry;
+  auth: import("../core/auth.js").AuthManager;
   port?: number;
   hostname?: string;
 }): Promise<unknown> {

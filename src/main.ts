@@ -1,31 +1,51 @@
 import { DatabaseRegistry } from "./core/registry.js";
+import { loadMetadata } from "./core/metadata.js";
+import { AuthManager } from "./core/auth.js";
 import { startServer } from "./server/index.js";
 
 const DEFAULT_DB = "data.db";
 
 type CliOptions = {
   databases: { name: string; filename: string }[];
+  metadata?: Awaited<ReturnType<typeof loadMetadata>> | null;
   port?: number;
   hostname?: string;
+  root?: boolean;
 };
 
-const options = parseArgs(process.argv.slice(2));
-const registry = new DatabaseRegistry(options.databases);
+const options = await parseArgs(process.argv.slice(2));
+const registry = new DatabaseRegistry(options.databases, options.metadata ?? null);
+const auth = new AuthManager(
+  options.root !== undefined ? { rootEnabled: options.root } : undefined,
+);
+const rootToken = options.root ? auth.enableRoot() : null;
 
-await startServer({
-  registry,
-  port: options.port,
-  hostname: options.hostname,
-});
+const serverOptions: Parameters<typeof startServer>[0] = { registry, auth };
+if (options.port !== undefined) {
+  serverOptions.port = options.port;
+}
+if (options.hostname !== undefined) {
+  serverOptions.hostname = options.hostname;
+}
+await startServer(serverOptions);
 
 console.log(
   `datasette-ts running at http://${options.hostname ?? "127.0.0.1"}:${options.port ?? 8001}`,
 );
+if (rootToken) {
+  const host = options.hostname ?? "127.0.0.1";
+  const port = options.port ?? 8001;
+  console.log(
+    `Root login URL: http://${host}:${port}/-/auth-token?token=${rootToken}`,
+  );
+}
 
-function parseArgs(args: string[]): CliOptions {
+async function parseArgs(args: string[]): Promise<CliOptions> {
   const databases: { name: string; filename: string }[] = [];
   let port: number | undefined;
   let hostname: string | undefined;
+  let metadataFile: string | undefined;
+  let root = false;
 
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
@@ -48,6 +68,18 @@ function parseArgs(args: string[]): CliOptions {
       }
       continue;
     }
+    if (arg === "--metadata") {
+      const value = args[index + 1];
+      if (value) {
+        metadataFile = value;
+        index += 1;
+      }
+      continue;
+    }
+    if (arg === "--root") {
+      root = true;
+      continue;
+    }
     databases.push({ name: deriveName(arg), filename: arg });
   }
 
@@ -55,7 +87,18 @@ function parseArgs(args: string[]): CliOptions {
     databases.push({ name: deriveName(DEFAULT_DB), filename: DEFAULT_DB });
   }
 
-  return { databases, port, hostname };
+  const metadata = await loadMetadata(metadataFile);
+  const result: CliOptions = { databases, root };
+  if (port !== undefined) {
+    result.port = port;
+  }
+  if (hostname !== undefined) {
+    result.hostname = hostname;
+  }
+  if (metadata !== undefined) {
+    result.metadata = metadata;
+  }
+  return result;
 }
 
 function deriveName(path: string): string {

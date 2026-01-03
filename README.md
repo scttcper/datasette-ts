@@ -76,17 +76,29 @@ to keep the checklists focused.
 ### M2: Minimal HTML UI
 - [x] Implement index + database HTML views.
 - [x] Implement table view HTML and row view HTML.
-- [ ] Implement metadata rendering (titles, descriptions, source/license/about).
-- [ ] Implement templates + static assets and UI helpers.
+- [x] Implement metadata rendering (titles, descriptions, source/license/about).
+- [x] Implement templates + static assets and UI helpers.
 
 ### M3: Querying and exports
-- [ ] Implement filters + SQL editor + canned queries.
-- [ ] Implement facets (querystring + metadata-defined, facet JSON output).
-- [ ] Implement CSV export pipeline.
+- [x] Implement filters + SQL editor + canned queries.
+- [x] Match Datasette default table JSON shape (rows arrays + columns list).
+- [x] Implement facets (querystring + metadata-defined, facet JSON output).
+- [x] Implement CSV export pipeline.
+- [x] Add _search with FTS detection + per-column search support.
+- [x] Add _col / _nocol column selection for table endpoints.
+- [x] Add _where (SQL fragment) support with permission gating.
+- [x] Align filter UI with Datasette (multiple filters, remove buttons, preserve params).
+- [x] Add sorting support (_sort, _sort_desc) + UI controls.
+- [ ] Add pagination UI for _next, with querystring preservation.
+- [ ] Add link column behavior (row link in first column).
+- [ ] Add column actions menu (sort, facet, filter per column).
+- [ ] Add full table metadata display (column descriptions, units).
+- [ ] Add “view/edit SQL” link that reflects current filters + sort.
 
 ### M4: Auth + permissions
-- [ ] Implement auth/permissions (actor model, root token, allow/deny rules).
-- [ ] Implement permission debug endpoints.
+- [x] Implement auth/permissions (actor model, root token, allow/deny rules).
+- [x] Implement permission debug endpoints.
+- [x] Gate _where, execute-sql, and future write APIs behind permissions.
 
 ### M5: Plugin system
 - [ ] Implement plugin system (TS-only hooks, config, routes, events).
@@ -114,8 +126,20 @@ Use the included sample database at `data/fixtures.db`.
 # Bun
 bun run src/main.ts data/fixtures.db --port 8001
 
-# Node 24+ (built-in type stripping)
-node src/main.ts data/fixtures.db --port 8001
+# Node (requires a TS runner like tsx)
+tsx src/main.ts data/fixtures.db --port 8001
+```
+
+Optional metadata file:
+
+```bash
+bun run src/main.ts data/fixtures.db --metadata metadata.json
+```
+
+Root mode (prints a login URL that sets a root auth cookie):
+
+```bash
+bun run src/main.ts data/fixtures.db --root
 ```
 
 Endpoints:

@@ -1,5 +1,7 @@
 import type { DatabaseSchema } from "../db/introspection.js";
 import type { SqliteClient, SqliteRow } from "../db/sqlite/types.js";
+import type { FilterCondition } from "./filters.js";
+import { buildSearchClause, buildWhereClause } from "./filters.js";
 
 export type TablePage = {
   rows: SqliteRow[];
@@ -15,7 +17,15 @@ export async function fetchTablePage(
   client: SqliteClient,
   schema: DatabaseSchema,
   tableName: string,
-  options: { size?: number; next?: number },
+  options: {
+    size?: number;
+    next?: number;
+    filters?: FilterCondition[];
+    search?: { search: string | null; searchColumns: Record<string, string> };
+    columns?: string[];
+    rawWhere?: string[];
+    sort?: { column: string; desc: boolean } | null;
+  },
 ): Promise<TablePage> {
   const table = schema.tables[tableName];
   if (!table) {
@@ -28,16 +38,46 @@ export async function fetchTablePage(
   const offset = options.next ?? 0;
   const orderColumns =
     table.primaryKeys.length > 0 ? table.primaryKeys : ["rowid"];
-  const orderBy = orderColumns.map((col) => escapeIdentifier(col)).join(", ");
-  const sql = `select * from ${escapeIdentifier(
+  const sortColumn = options.sort?.column ?? null;
+  const orderBy = sortColumn
+    ? `${escapeIdentifier(sortColumn)}${options.sort?.desc ? " desc" : ""}`
+    : orderColumns.map((col) => escapeIdentifier(col)).join(", ");
+  const where = buildWhereClause(schema, tableName, options.filters ?? []);
+  const search = buildSearchClause(schema, tableName, {
+    search: options.search?.search ?? null,
+    searchColumns: options.search?.searchColumns ?? {},
+  });
+  const extraWheres = options.rawWhere ?? [];
+  const clauses = [where.sql, search.sql, ...extraWheres]
+    .filter(Boolean)
+    .join(" and ");
+  const whereSql = clauses ? `where ${clauses}` : "";
+  const selectedColumns = normalizeColumns(
+    table,
+    options.columns ?? table.columns.map((column) => column.name),
+  );
+  const selectColumns = selectedColumns
+    .map((col) => escapeIdentifier(col))
+    .join(", ");
+  const sql = `select ${selectColumns} from ${escapeIdentifier(
     tableName,
-  )} order by ${orderBy} limit ? offset ?`;
-  const { rows, columns } = await client.execute(sql, [pageSize + 1, offset]);
+  )} ${whereSql} order by ${orderBy} limit ? offset ?`;
+  const { rows, columns } = await client.execute(sql, [
+    ...where.params,
+    ...search.params,
+    pageSize + 1,
+    offset,
+  ]);
   const truncated = rows.length > pageSize;
   const pageRows = truncated ? rows.slice(0, pageSize) : rows;
   const next = truncated ? offset + pageSize : null;
 
-  return { rows: pageRows, columns, truncated, next };
+  return {
+    rows: pageRows,
+    columns: selectedColumns.length ? selectedColumns : columns,
+    truncated,
+    next,
+  };
 }
 
 export async function fetchRow(
@@ -69,7 +109,64 @@ export async function fetchRow(
   return rows[0] ?? null;
 }
 
+export async function fetchTableCount(
+  client: SqliteClient,
+  schema: DatabaseSchema,
+  tableName: string,
+  options: {
+    filters?: FilterCondition[];
+    search?: { search: string | null; searchColumns: Record<string, string> };
+    rawWhere?: string[];
+  },
+): Promise<number> {
+  const table = schema.tables[tableName];
+  if (!table) {
+    throw new Error(`Unknown table: ${tableName}`);
+  }
+  const where = buildWhereClause(schema, tableName, options.filters ?? []);
+  const search = buildSearchClause(schema, tableName, {
+    search: options.search?.search ?? null,
+    searchColumns: options.search?.searchColumns ?? {},
+  });
+  const extraWheres = options.rawWhere ?? [];
+  const clauses = [where.sql, search.sql, ...extraWheres]
+    .filter(Boolean)
+    .join(" and ");
+  const whereSql = clauses ? `where ${clauses}` : "";
+  const sql = `select count(*) as count from ${escapeIdentifier(
+    tableName,
+  )} ${whereSql}`;
+  const { rows } = await client.execute(sql, [
+    ...where.params,
+    ...search.params,
+  ]);
+  const first = rows[0];
+  const count = typeof first?.count === "number" ? first.count : Number(first?.count ?? 0);
+  return Number.isNaN(count) ? 0 : count;
+}
+
 function escapeIdentifier(name: string): string {
   const escaped = name.replace(/"/g, '""');
   return `"${escaped}"`;
+}
+
+function normalizeColumns(
+  table: DatabaseSchema["tables"][string],
+  columns: string[],
+): string[] {
+  const all = new Set(table.columns.map((col) => col.name));
+  const primaryKeys = table.primaryKeys;
+  const selected = Array.from(new Set(columns.filter((col) => all.has(col))));
+  if (primaryKeys.length === 0) {
+    if (!selected.includes("rowid")) {
+      selected.unshift("rowid");
+    }
+  } else {
+    primaryKeys.forEach((pk) => {
+      if (!selected.includes(pk)) {
+        selected.unshift(pk);
+      }
+    });
+  }
+  return selected;
 }

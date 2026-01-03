@@ -1,5 +1,11 @@
 import { openSqlite } from "../db/sqlite/index.js";
 import { introspectDatabase } from "../db/introspection.js";
+import type {
+  CannedQuery,
+  DatabaseMetadata,
+  Metadata,
+  TableMetadata,
+} from "./metadata.js";
 
 import type { DatabaseSchema } from "../db/introspection.js";
 import type { SqliteClient } from "../db/sqlite/types.js";
@@ -12,10 +18,12 @@ export type DatabaseConfig = {
 export class DatabaseRegistry {
   private configs: Map<string, DatabaseConfig>;
   private schemaCache: Map<string, DatabaseSchema>;
+  private metadata: Metadata | null;
 
-  constructor(configs: DatabaseConfig[]) {
+  constructor(configs: DatabaseConfig[], metadata?: Metadata | null) {
     this.configs = new Map(configs.map((config) => [config.name, config]));
     this.schemaCache = new Map();
+    this.metadata = metadata ?? null;
   }
 
   listDatabases(): DatabaseConfig[] {
@@ -50,5 +58,30 @@ export class DatabaseRegistry {
     } finally {
       client.close();
     }
+  }
+
+  getMetadata(): Metadata | null {
+    return this.metadata;
+  }
+
+  getDatabaseMetadata(name: string): DatabaseMetadata | null {
+    return this.metadata?.databases?.[name] ?? null;
+  }
+
+  getTableMetadata(databaseName: string, tableName: string): TableMetadata | null {
+    return (
+      this.metadata?.databases?.[databaseName]?.tables?.[tableName] ?? null
+    );
+  }
+
+  getCannedQueries(databaseName: string): Record<string, CannedQuery> {
+    return this.metadata?.databases?.[databaseName]?.queries ?? {};
+  }
+
+  getCannedQuery(
+    databaseName: string,
+    queryName: string,
+  ): CannedQuery | null {
+    return this.getCannedQueries(databaseName)[queryName] ?? null;
   }
 }

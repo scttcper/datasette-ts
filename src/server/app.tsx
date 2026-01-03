@@ -3,12 +3,21 @@ import { Hono } from "hono";
 import { jsxRenderer } from "hono/jsx-renderer";
 
 import { createApiHandler } from "../http/handler.js";
+import { createCsvHandler } from "../http/csv.js";
 import { handleHtmlRequest } from "../http/html.js";
 import type { DatabaseRegistry } from "../core/registry.js";
+import type { AssetLoader } from "../http/assets.js";
+import { DEFAULT_ACTIONS } from "../core/auth.js";
+import type { AuthManager } from "../core/auth.js";
 
-export function createApp(registry: DatabaseRegistry): Hono {
+export function createApp(
+  registry: DatabaseRegistry,
+  assets: AssetLoader | undefined,
+  auth: AuthManager,
+): Hono {
   const app = new Hono();
-  const handler = createApiHandler(registry);
+  const handler = createApiHandler(registry, auth);
+  const csvHandler = createCsvHandler(registry, auth);
 
   app.use(
     "*",
@@ -18,73 +27,74 @@ export function createApp(registry: DatabaseRegistry): Hono {
           <meta charSet="utf-8" />
           <meta name="viewport" content="width=device-width, initial-scale=1" />
           <title>Datasette TS</title>
-          <style>{baseStyles}</style>
+          <link rel="stylesheet" href="/static/app.css" />
         </head>
         <body>
-          <main class="container">{children}</main>
+          {children}
+          <script src="/static/table.js" defer></script>
         </body>
       </html>
     )),
   );
+
+  if (assets) {
+    app.get("/static/*", async (c) => {
+      const rawPath = new URL(c.req.url).pathname;
+      const relativePath = rawPath.replace(/^\/static\//, "/");
+      const asset = await assets.get(relativePath);
+      if (!asset) {
+        return c.notFound();
+      }
+      return new Response(asset.body as BodyInit, {
+        headers: {
+          "content-type": asset.contentType,
+        },
+      });
+    });
+  }
+
+  app.get("/-/auth-token", (c) => {
+    const token = c.req.query("token");
+    if (!token) {
+      return c.text("Missing token", 400);
+    }
+    const actor = auth.validateToken(token);
+    if (!actor) {
+      return c.text("Invalid token", 403);
+    }
+    const headers = new Headers();
+    headers.set(
+      "set-cookie",
+      `ds_actor=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax`,
+    );
+    headers.set("location", "/");
+    return new Response(null, { status: 302, headers });
+  });
+
+  app.get("/-/actor", (c) => {
+    const actor = auth.actorFromRequest(c.req.raw);
+    return c.json({ actor });
+  });
+
+  app.get("/-/permissions", (c) => {
+    const actor = auth.actorFromRequest(c.req.raw);
+    const permissions = DEFAULT_ACTIONS.map((action) => ({
+      action,
+      allowed: auth.allowed(action, { type: "instance" }, actor),
+    }));
+    return c.json({ actor, permissions });
+  });
 
   app.all("*", async (c) => {
     const path = new URL(c.req.url).pathname;
     if (path === "/.json" || path.endsWith(".json")) {
       return handler(c.req.raw);
     }
-    return handleHtmlRequest(c, registry);
+    if (path.endsWith(".csv")) {
+      return csvHandler(c.req.raw);
+    }
+    return handleHtmlRequest(c, registry, auth);
   });
 
   return app;
 }
-
-const baseStyles = `
-  :root {
-    color-scheme: light;
-    font-family: "Georgia", "Times New Roman", serif;
-    background: #f4f1ec;
-    color: #1c1b1a;
-  }
-  body {
-    margin: 0;
-  }
-  .container {
-    max-width: 980px;
-    margin: 0 auto;
-    padding: 2rem 1.5rem 4rem;
-  }
-  h1 {
-    font-size: 2.4rem;
-    margin: 0.5rem 0 1.5rem;
-  }
-  a {
-    color: #2f3a4c;
-  }
-  table {
-    width: 100%;
-    border-collapse: collapse;
-    background: white;
-  }
-  th, td {
-    border: 1px solid #d7d2c7;
-    padding: 0.6rem;
-    text-align: left;
-    vertical-align: top;
-  }
-  th {
-    background: #efeae1;
-  }
-  .table-wrap {
-    overflow-x: auto;
-    border: 1px solid #d7d2c7;
-    background: white;
-  }
-  .pager {
-    display: inline-block;
-    margin-top: 1rem;
-  }
-  .error {
-    color: #8a1c1c;
-    font-weight: bold;
-  }
-`;
