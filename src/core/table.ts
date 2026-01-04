@@ -10,10 +10,88 @@ export type TablePage = {
   next: number | null;
 };
 
+export type TableQuery = {
+  sql: string;
+  params: Record<string, string>;
+  countSql: string;
+};
+
 export const COUNT_LIMIT = 10000;
 
 const DEFAULT_PAGE_SIZE = 100;
 const MAX_RETURNED_ROWS = 1000;
+
+export function buildTableQuery(
+  schema: DatabaseSchema,
+  tableName: string,
+  options: {
+    size?: number;
+    next?: number;
+    filters?: FilterCondition[];
+    search?: { search: string | null; searchColumns: Record<string, string> };
+    columns?: string[];
+    rawWhere?: string[];
+    sort?: { column: string; desc: boolean } | null;
+  },
+): TableQuery {
+  const table = schema.tables[tableName];
+  if (!table) {
+    throw new Error(`Unknown table: ${tableName}`);
+  }
+
+  const requestedSize =
+    options.size && options.size > 0 ? options.size : DEFAULT_PAGE_SIZE;
+  const pageSize = Math.min(requestedSize, MAX_RETURNED_ROWS);
+  const offset = options.next ?? 0;
+  const orderColumns =
+    table.primaryKeys.length > 0 ? table.primaryKeys : ["rowid"];
+  const sortColumn = options.sort?.column ?? null;
+  const orderBy = sortColumn
+    ? `${escapeIdentifier(sortColumn)}${options.sort?.desc ? " desc" : ""}`
+    : orderColumns.map((col) => escapeIdentifier(col)).join(", ");
+  const where = buildWhereClause(schema, tableName, options.filters ?? []);
+  const search = buildSearchClause(schema, tableName, {
+    search: options.search?.search ?? null,
+    searchColumns: options.search?.searchColumns ?? {},
+  });
+  const params: Record<string, string> = {};
+  let paramIndex = 0;
+  const withNamedParams = (sql: string, values: unknown[]): string => {
+    let valueIndex = 0;
+    return sql.replace(/\?/g, () => {
+      const name = `p${paramIndex}`;
+      const value = values[valueIndex];
+      params[name] = value == null ? "" : String(value);
+      paramIndex += 1;
+      valueIndex += 1;
+      return `:${name}`;
+    });
+  };
+  const namedWhere = where.sql ? withNamedParams(where.sql, where.params) : "";
+  const namedSearch = search.sql ? withNamedParams(search.sql, search.params) : "";
+  const extraWheres = options.rawWhere ?? [];
+  const clauses = [namedWhere, namedSearch, ...extraWheres]
+    .filter(Boolean)
+    .join(" and ");
+  const whereSql = clauses ? `where ${clauses}` : "";
+  const selectedColumns = normalizeColumns(
+    table,
+    options.columns ?? table.columns.map((column) => column.name),
+  );
+  const selectColumns = selectedColumns
+    .map((col) => escapeIdentifier(col))
+    .join(", ");
+  const orderBySql = orderBy ? ` order by ${orderBy}` : "";
+  const offsetSql = offset > 0 ? ` offset ${offset}` : "";
+  const sql = `select ${selectColumns} from ${escapeIdentifier(
+    tableName,
+  )} ${whereSql}${orderBySql} limit ${pageSize + 1}${offsetSql}`;
+  const countSql = `select count(*) as count from ${escapeIdentifier(
+    tableName,
+  )} ${whereSql}`;
+
+  return { sql, params, countSql };
+}
 
 export async function fetchTablePage(
   client: SqliteClient,

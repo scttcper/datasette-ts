@@ -7,6 +7,7 @@ import { stat } from "node:fs/promises";
 
 import {
   COUNT_LIMIT,
+  buildTableQuery,
   fetchRow,
   fetchTableCount,
   fetchTablePage,
@@ -111,6 +112,10 @@ export async function handleHtmlRequest(
   }
 
   if (!tableName) {
+    const sql = url.searchParams.get("sql");
+    if (sql && sql.trim()) {
+      return renderQueryEditor(c, registry, databaseName, auth);
+    }
     if (
       !auth.allowed(
         "view-database",
@@ -432,11 +437,29 @@ export async function handleHtmlRequest(
       search,
       rawWhere,
     });
+    const allowExecuteSql = auth.allowed(
+      "execute-sql",
+      { type: "table", database: databaseName, table: tableName },
+      actor,
+    );
+    let viewSql: TableViewProps["viewSql"] = null;
+    let countSql: TableViewProps["countSql"] = null;
+    if (allowExecuteSql) {
+      const query = buildTableQuery(schema, tableName, {
+        ...pageOptions,
+        columns: selectedColumns,
+        size: typeof size === "number" && Number.isFinite(size) ? size : undefined,
+        next: typeof next === "number" && Number.isFinite(next) ? next : undefined,
+      });
+      viewSql = { sql: query.sql, params: query.params };
+      countSql = query.countSql;
+    }
     return renderPage(
       c,
       <TableView
         databaseName={databaseName}
         tableName={tableName}
+        allowExecuteSql={allowExecuteSql}
         rows={labeledRows}
         columns={page.columns}
         allColumns={table.columns.map((col) => col.name)}
@@ -451,6 +474,7 @@ export async function handleHtmlRequest(
         databaseColor={databaseColor}
         next={page.next}
         count={count}
+        countSql={countSql}
         metadata={registry.getTableMetadata(databaseName, tableName)}
         facetResults={facetResults}
         filters={filters}
@@ -466,6 +490,7 @@ export async function handleHtmlRequest(
         search={search.search ?? ""}
         rawWhere={rawWhere}
         sort={sort}
+        viewSql={viewSql}
       />,
     );
   } finally {
@@ -596,6 +621,7 @@ async function renderDatabase(
 type TableViewProps = {
   databaseName: string;
   tableName: string;
+  allowExecuteSql: boolean;
   rows: Record<string, unknown>[];
   columns: string[];
   allColumns: string[];
@@ -605,6 +631,7 @@ type TableViewProps = {
   databaseColor: string;
   next: number | null;
   count: number;
+  countSql: string | null;
   metadata: TableMetadata | null;
   facetResults: Awaited<ReturnType<typeof computeFacetResults>> | null;
   filters: ReturnType<typeof parseFiltersFromSearchParams>;
@@ -620,6 +647,7 @@ type TableViewProps = {
   search: string;
   rawWhere: string[];
   sort: ReturnType<typeof resolveSort>;
+  viewSql: { sql: string; params: Record<string, string> } | null;
 };
 
 function TableView(props: TableViewProps) {
@@ -642,6 +670,18 @@ function TableView(props: TableViewProps) {
     displayLimitAsGreater: true,
   });
   const pageTitle = `${props.databaseName}: ${props.tableName}: ${rowSummaryForTitle}`;
+  const countAllLink =
+    props.allowExecuteSql &&
+    props.countSql &&
+    props.count === COUNT_LIMIT + 1 &&
+    props.viewSql ? (
+      <a
+        class="count-sql"
+        href={buildSqlLink(props.databaseName, props.countSql, props.viewSql.params)}
+      >
+        count all
+      </a>
+    ) : null;
   const showLinkColumn = props.primaryKeys.length !== 1;
   const displayColumns = showLinkColumn ? ["Link", ...props.columns] : props.columns;
   const linkKeys =
@@ -666,7 +706,10 @@ function TableView(props: TableViewProps) {
       >
         <h1>{props.metadata?.title ?? props.tableName}</h1>
       </div>
-      <h3>{rowSummaryForDisplay}</h3>
+      <h3>
+        {rowSummaryForDisplay}
+        {countAllLink ? <span> {countAllLink}</span> : null}
+      </h3>
       <form
         class="filters"
         action={`/${encodeURIComponent(props.databaseName)}/${encodeURIComponent(
@@ -759,14 +802,16 @@ function TableView(props: TableViewProps) {
           <input type="submit" value="Apply" />
         </div>
       </form>
-      {defaultSqlForTable(props) ? (
+      {props.allowExecuteSql && props.viewSql ? (
         <p>
           <a
             class="not-underlined"
-            title={defaultSqlForTable(props)}
-            href={`/${encodeURIComponent(props.databaseName)}?sql=${encodeSql(
-              defaultSqlForTable(props),
-            )}`}
+            title={props.viewSql.sql}
+            href={buildSqlLink(
+              props.databaseName,
+              props.viewSql.sql,
+              props.viewSql.params,
+            )}
           >
             &#x270e; <span class="underlined">View and edit SQL</span>
           </a>
@@ -1184,6 +1229,7 @@ async function renderCannedQuery(
   const client = await registry.openClient(databaseName);
   try {
     const params = collectQueryParams(c.req.url);
+    const namedParams = extractNamedParams(sql);
     let result: Awaited<ReturnType<typeof executeSelectQuery>> | null = null;
     let error: string | null = null;
     try {
@@ -1212,110 +1258,37 @@ async function renderCannedQuery(
         ) : canned.description ? (
           <p class="metadata-description">{canned.description}</p>
         ) : null}
-        {error ? <p class="error">{error}</p> : null}
-        {result ? (
-          <div class="table-wrapper">
-            <table class="rows-and-columns">
-              <thead>
-                <tr>
-                  {result.columns.map((column) => (
-                    <th
-                      class={`col-${toCssClass(column)}`}
-                      scope="col"
-                      data-column={column}
-                      data-is-pk="0"
-                      data-column-type=""
-                      data-column-not-null="0"
-                    >
-                      {column}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {result.rows.map((row) => (
-                  <tr>
-                    {result.columns.map((column) => (
-                      <td
-                        class={`col-${toCssClass(column)} type-${valueTypeClass(
-                          row[column],
-                        )}`}
-                      >
-                        {formatValue(row[column])}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : null}
-      </PageShell>,
-    );
-  } finally {
-    client.close();
-  }
-}
-
-async function renderQueryEditor(
-  c: Context,
-  registry: DatabaseRegistry,
-  databaseName: string,
-  auth: AuthManager,
-): Promise<Response> {
-  const actor = auth.actorFromRequest(c.req.raw);
-  const allowed = auth.allowed(
-    "execute-sql",
-    { type: "database", database: databaseName },
-    actor,
-  );
-  if (!allowed) {
-    return renderPage(
-      c,
-      <PageShell
-        crumbs={[
-          { label: "home", href: "/" },
-          { label: databaseName, href: `/${encodeURIComponent(databaseName)}` },
-          { label: "SQL", href: `/${encodeURIComponent(databaseName)}/-/query` },
-        ]}
-        title="Forbidden"
-      >
-        <ErrorMessage message="execute-sql is not allowed." />
-      </PageShell>,
-      403,
-    );
-  }
-  const sql = c.req.query("sql") ?? "";
-  const client = await registry.openClient(databaseName);
-  try {
-    const params = collectQueryParams(c.req.url);
-    let result: Awaited<ReturnType<typeof executeSelectQuery>> | null = null;
-    let error: string | null = null;
-    if (sql.trim()) {
-      try {
-        result = await executeSelectQuery({ client, sql, params });
-      } catch (err) {
-        error = err instanceof Error ? err.message : String(err);
-      }
-    }
-    return renderPage(
-      c,
-      <PageShell
-        crumbs={[
-          { label: "home", href: "/" },
-          { label: databaseName, href: `/${encodeURIComponent(databaseName)}` },
-          { label: "SQL", href: `/${encodeURIComponent(databaseName)}/-/query` },
-        ]}
-        title="SQL"
-      >
-        <div class="page-header">
-          <h1>SQL</h1>
-        </div>
-        <form class="sql" method="get">
-          <textarea name="sql" rows={6} value={sql}></textarea>
-          <div class="form-actions">
-            <button type="submit">Run</button>
-          </div>
+        <form
+          class="sql"
+          method="get"
+          action={`/${encodeURIComponent(databaseName)}/${encodeURIComponent(
+            queryName,
+          )}`}
+        >
+          <h3>
+            Custom SQL query
+            {result ? ` returning ${formatCount(result.rows.length)} row${result.rows.length === 1 ? "" : "s"}` : ""}
+            {result?.truncated ? " (truncated)" : ""}
+          </h3>
+          {namedParams.length > 0 ? (
+            <div class="query-params">
+              <h3>Query parameters</h3>
+              {namedParams.map((name, index) => (
+                <p>
+                  <label for={`qp${index + 1}`}>{name}</label>{" "}
+                  <input
+                    type="text"
+                    id={`qp${index + 1}`}
+                    name={name}
+                    value={params[name] ?? ""}
+                  />
+                </p>
+              ))}
+            </div>
+          ) : null}
+          <p>
+            <input type="submit" value="Run SQL" />
+          </p>
         </form>
         {error ? <p class="error">{error}</p> : null}
         {result ? (
@@ -1346,7 +1319,7 @@ async function renderQueryEditor(
                           row[column],
                         )}`}
                       >
-                        {formatValue(row[column])}
+                        {renderQueryCell(row[column])}
                       </td>
                     ))}
                   </tr>
@@ -1355,6 +1328,224 @@ async function renderQueryEditor(
             </table>
           </div>
         ) : null}
+      </PageShell>,
+    );
+  } finally {
+    client.close();
+  }
+}
+
+async function renderQueryEditor(
+  c: Context,
+  registry: DatabaseRegistry,
+  databaseName: string,
+  auth: AuthManager,
+): Promise<Response> {
+  const actor = auth.actorFromRequest(c.req.raw);
+  const allowed = auth.allowed(
+    "execute-sql",
+    { type: "database", database: databaseName },
+    actor,
+  );
+  if (!allowed) {
+    return renderPage(
+      c,
+        <PageShell
+          crumbs={[
+            { label: "home", href: "/" },
+            { label: databaseName, href: `/${encodeURIComponent(databaseName)}` },
+          ]}
+          title="Forbidden"
+        >
+        <ErrorMessage message="execute-sql is not allowed." />
+      </PageShell>,
+      403,
+    );
+  }
+  const sql = c.req.query("sql") ?? "";
+  const sqlRows = sqlTextRows(sql, 6);
+  const url = new URL(c.req.url);
+  const hideSql = url.searchParams.get("_hide_sql") === "1";
+  const showHideUrl = new URL(url.toString());
+  if (hideSql) {
+    showHideUrl.searchParams.delete("_hide_sql");
+  } else {
+    showHideUrl.searchParams.set("_hide_sql", "1");
+  }
+  const showHideLink = `${showHideUrl.pathname}${showHideUrl.search}${showHideUrl.hash}`;
+  const client = await registry.openClient(databaseName);
+  try {
+    const params = collectQueryParams(c.req.url);
+    const namedParams = extractNamedParams(sql);
+    const schema = await registry.getSchema(databaseName);
+    const editorSchema = buildEditorSchema(schema);
+    const editorSchemaJson = JSON.stringify(editorSchema);
+    const metadata = registry.getDatabaseMetadata(databaseName);
+    const databaseColor = await registry.getDatabaseColor(databaseName);
+    let result: Awaited<ReturnType<typeof executeSelectQuery>> | null = null;
+    let error: string | null = null;
+    if (sql.trim()) {
+      try {
+        result = await executeSelectQuery({ client, sql, params });
+      } catch (err) {
+        error = err instanceof Error ? err.message : String(err);
+      }
+    }
+    return renderPage(
+      c,
+      <PageShell
+        crumbs={[
+          { label: "home", href: "/" },
+          { label: databaseName, href: `/${encodeURIComponent(databaseName)}` },
+        ]}
+        title="SQL"
+      >
+        <div
+          class="page-header"
+          style={`border-color: #${databaseColor}`}
+        >
+          <h1>{metadata?.title ?? databaseName}</h1>
+        </div>
+        <form
+          class="sql"
+          method="get"
+          action={`/${encodeURIComponent(databaseName)}`}
+        >
+          <h3>
+            Custom SQL query
+            {result ? ` returning ${formatCount(result.rows.length)} row${result.rows.length === 1 ? "" : "s"}` : ""}
+            {result?.truncated ? " (truncated)" : ""}{" "}
+            <span class="show-hide-sql">
+              (<a href={showHideLink}>{hideSql ? "show" : "hide"}</a>)
+            </span>
+          </h3>
+          {hideSql ? (
+            <input type="hidden" name="sql" value={sql} />
+          ) : (
+            <p>
+              <textarea id="sql-editor" name="sql" rows={sqlRows}>{sql}</textarea>
+            </p>
+          )}
+          {namedParams.length > 0 ? (
+            <div class="query-params">
+              <h3>Query parameters</h3>
+              {namedParams.map((name, index) => (
+                <p>
+                  <label for={`qp${index + 1}`}>{name}</label>{" "}
+                  <input
+                    type="text"
+                    id={`qp${index + 1}`}
+                    name={name}
+                    value={params[name] ?? ""}
+                  />
+                </p>
+              ))}
+            </div>
+          ) : null}
+          <p>
+            {!hideSql ? (
+              <button id="sql-format" type="button" hidden>Format SQL</button>
+            ) : null}
+            <input type="submit" value="Run SQL" />
+            {hideSql ? <input type="hidden" name="_hide_sql" value="1" /> : null}
+          </p>
+        </form>
+        {error ? <p class="error">{error}</p> : null}
+        {result ? (
+          <div class="table-wrapper">
+            <table class="rows-and-columns">
+              <thead>
+                <tr>
+                  {result.columns.map((column) => (
+                    <th
+                      class={`col-${toCssClass(column)}`}
+                      scope="col"
+                      data-column={column}
+                      data-is-pk="0"
+                      data-column-type=""
+                      data-column-not-null="0"
+                    >
+                      {column}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {result.rows.map((row) => (
+                  <tr>
+                    {result.columns.map((column) => (
+                      <td
+                        class={`col-${toCssClass(column)} type-${valueTypeClass(
+                          row[column],
+                        )}`}
+                      >
+                        {renderQueryCell(row[column])}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
+        <style>
+          {`.cm-editor {
+  resize: both;
+  overflow: hidden;
+  width: 80%;
+  border: 1px solid #ddd;
+}
+.cm-completionIcon {
+  box-sizing: content-box;
+}`}
+        </style>
+        <script src="/-/static/sql-formatter-2.3.3.min.js" defer></script>
+        <script src="/-/static/cm-editor-6.0.1.bundle.js"></script>
+        <script
+          id="sql-schema"
+          type="application/json"
+          dangerouslySetInnerHTML={{ __html: editorSchemaJson }}
+        ></script>
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `window.addEventListener("DOMContentLoaded", () => {
+  const schemaEl = document.getElementById("sql-schema");
+  const schema = schemaEl ? JSON.parse(schemaEl.textContent || "{}") : {};
+  const sqlFormat = document.querySelector("button#sql-format");
+  const readOnly = document.querySelector("pre#sql-query");
+  const sqlInput = document.querySelector("textarea#sql-editor");
+  if (sqlFormat && !readOnly) {
+    sqlFormat.hidden = false;
+  }
+  if (sqlInput && window.cm && typeof window.cm.editorFromTextArea === "function") {
+    const editor = (window.editor = window.cm.editorFromTextArea(sqlInput, {
+      schema,
+    }));
+    if (sqlFormat && window.sqlFormatter) {
+      sqlFormat.addEventListener("click", () => {
+        const formatted = window.sqlFormatter.format(editor.state.doc.toString());
+        editor.dispatch({
+          changes: {
+            from: 0,
+            to: editor.state.doc.length,
+            insert: formatted,
+          },
+        });
+      });
+    }
+  }
+  if (sqlFormat && readOnly && window.sqlFormatter) {
+    const formatted = window.sqlFormatter.format(readOnly.innerHTML);
+    if (formatted !== readOnly.innerHTML) {
+      sqlFormat.hidden = false;
+      sqlFormat.addEventListener("click", () => {
+        readOnly.innerHTML = formatted;
+      });
+    }
+  }
+});`,
+          }}
+        ></script>
       </PageShell>,
     );
   } finally {
@@ -1381,6 +1572,35 @@ function formatValue(value: unknown): string {
     return JSON.stringify(value);
   }
   return String(value);
+}
+
+function renderQueryCell(value: unknown): string | JSX.Element {
+  if (isHttpUrl(value)) {
+    const url = String(value);
+    return (
+      <a href={url} rel="nofollow">
+        {truncateUrl(url, URL_TRUNCATE_AT)}
+      </a>
+    );
+  }
+  return formatValue(value);
+}
+
+function isHttpUrl(value: unknown): boolean {
+  return typeof value === "string" && /^https?:\/\//i.test(value);
+}
+
+function truncateUrl(url: string, length: number): string {
+  if (!length || url.length <= length) {
+    return url;
+  }
+  const bits = url.split(".");
+  const ext = bits.length > 1 ? bits[bits.length - 1] : "";
+  if (ext && ext.length <= 4 && !ext.includes("/")) {
+    const rest = url.slice(0, url.length - (ext.length + 1));
+    return `${rest.slice(0, Math.max(0, length - 1 - ext.length))}….${ext}`;
+  }
+  return `${url.slice(0, Math.max(0, length - 1))}…`;
 }
 
 function valueTypeClass(value: unknown): string {
@@ -1526,20 +1746,46 @@ function filterColumns(columns: string[]): string[] {
   return columns;
 }
 
-function defaultSqlForTable(props: TableViewProps): string {
-  const selectColumns = props.columns.length
-    ? props.columns.join(", ")
-    : "*";
-  const orderBy = props.sort?.column
-    ? `${props.sort.column}${props.sort.desc ? " desc" : ""}`
-    : props.primaryKeys.length > 0
-      ? props.primaryKeys.join(", ")
-      : "rowid";
-  return `select ${selectColumns} from ${props.tableName} order by ${orderBy} limit 101`;
+function buildSqlLink(
+  databaseName: string,
+  sql: string,
+  params: Record<string, string>,
+): string {
+  const search = new URLSearchParams();
+  search.set("sql", sql);
+  for (const [key, value] of Object.entries(params)) {
+    search.set(key, value);
+  }
+  return `/${encodeURIComponent(databaseName)}?${search.toString()}`;
 }
 
-function encodeSql(value: string): string {
-  return encodeURIComponent(value).replace(/%20/g, "+");
+function extractNamedParams(sql: string): string[] {
+  const names: string[] = [];
+  const seen = new Set<string>();
+  const regex = /:([a-zA-Z0-9_]+)/g;
+  let match: RegExpExecArray | null = null;
+  while ((match = regex.exec(sql)) !== null) {
+    const name = match[1];
+    if (!name || seen.has(name)) {
+      continue;
+    }
+    seen.add(name);
+    names.push(name);
+  }
+  return names;
+}
+
+function sqlTextRows(sql: string, minRows: number): number {
+  const rows = sql.trim().length > 0 ? sql.split("\n").length + 2 : minRows;
+  return Math.max(minRows, rows);
+}
+
+function buildEditorSchema(schema: DatabaseSchema): Record<string, string[]> {
+  const editorSchema: Record<string, string[]> = {};
+  for (const table of Object.values(schema.tables)) {
+    editorSchema[table.name] = table.columns.map((column) => column.name);
+  }
+  return editorSchema;
 }
 
 function toPathOnly(url: string): string {
@@ -1595,6 +1841,7 @@ function escapeCssString(value: string): string {
 }
 
 const INDEX_TRUNCATE_AT = 5;
+const URL_TRUNCATE_AT = 50;
 
 async function buildIndexDatabaseInfo(
   registry: DatabaseRegistry,
@@ -1801,6 +2048,14 @@ function renderForeignKeyValue(props: {
 }): string | JSX.Element {
   const spec = props.labelSpecByColumn.get(props.column);
   if (!spec) {
+    if (isHttpUrl(props.value)) {
+      const url = String(props.value);
+      return (
+        <a href={url} rel="nofollow">
+          {truncateUrl(url, URL_TRUNCATE_AT)}
+        </a>
+      );
+    }
     return formatValue(props.value);
   }
   if (props.value == null) {

@@ -55,6 +55,10 @@ export function createApiHandler(registry: DatabaseRegistry, auth: AuthManager):
     }
 
     if (!tableName) {
+      const sql = url.searchParams.get("sql");
+      if (sql && sql.trim()) {
+        return handleQueryJson(registry, databaseName, url, auth, actor);
+      }
       if (
         !auth.allowed(
           "view-database",
