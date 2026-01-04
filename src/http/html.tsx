@@ -1,5 +1,6 @@
 /** @jsxImportSource hono/jsx */
 import { Fragment } from "hono/jsx";
+import type { JSX } from "hono/jsx/jsx-dev-runtime";
 import type { Context } from "hono";
 import type { StatusCode } from "hono/utils/http-status";
 import { stat } from "node:fs/promises";
@@ -1739,7 +1740,11 @@ async function fetchIncomingForeignKeyTables(
   if (primaryKeys.length !== 1) {
     return [];
   }
-  const pkValue = row[primaryKeys[0]];
+  const pk = primaryKeys[0];
+  if (!pk) {
+    return [];
+  }
+  const pkValue = row[pk];
   if (pkValue == null) {
     return [];
   }
@@ -1760,8 +1765,9 @@ async function fetchIncomingForeignKeyTables(
       `select ${selectSql}`,
       incoming.map(() => pkValue),
     );
-    const rowValues = rows[0]
-      ? columns.map((column) => rows[0][column])
+    const firstRow = rows[0];
+    const rowValues = firstRow
+      ? columns.map((column) => firstRow[column])
       : [];
     return incoming.map((fk, index) => {
       const countValue = Number(rowValues[index] ?? 0);

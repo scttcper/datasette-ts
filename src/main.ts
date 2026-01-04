@@ -207,6 +207,9 @@ function parseNamedArg(
     return null;
   }
   const [key, value] = arg.slice(2).split("=");
+  if (!key) {
+    return null;
+  }
   if (value !== undefined) {
     return { key, value };
   }
