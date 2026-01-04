@@ -42,7 +42,8 @@ describe("basic JSON API", () => {
 
   it("serves a table JSON listing", async () => {
     // Mirrors datasette/tests/test_table_api.py::test_table
-    const response = await app.request("http://localhost/fixtures/simple_primary_key.json");
+    // Uses the local fixtures schema (attractions) instead of simple_primary_key.
+    const response = await app.request("http://localhost/fixtures/attractions.json");
     expect(response.status).toBe(200);
     const data = await response.json();
     expect(data.ok).toBe(true);
