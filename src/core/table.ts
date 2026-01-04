@@ -2,6 +2,7 @@ import type { DatabaseSchema } from "../db/introspection.js";
 import type { SqliteClient, SqliteRow } from "../db/sqlite/types.js";
 import type { FilterCondition } from "./filters.js";
 import { buildSearchClause, buildWhereClause } from "./filters.js";
+import { escapeSqliteIdentifier } from "./sqlite-escape.js";
 
 export type TablePage = {
   rows: SqliteRow[];
@@ -43,12 +44,13 @@ export function buildTableQuery(
     options.size && options.size > 0 ? options.size : DEFAULT_PAGE_SIZE;
   const pageSize = Math.min(requestedSize, MAX_RETURNED_ROWS);
   const offset = options.next ?? 0;
+  const isView = table.type === "view";
   const orderColumns =
-    table.primaryKeys.length > 0 ? table.primaryKeys : ["rowid"];
+    table.primaryKeys.length > 0 ? table.primaryKeys : isView ? [] : ["rowid"];
   const sortColumn = options.sort?.column ?? null;
   const orderBy = sortColumn
-    ? `${escapeIdentifier(sortColumn)}${options.sort?.desc ? " desc" : ""}`
-    : orderColumns.map((col) => escapeIdentifier(col)).join(", ");
+    ? `${escapeSqliteIdentifier(sortColumn)}${options.sort?.desc ? " desc" : ""}`
+    : orderColumns.map((col) => escapeSqliteIdentifier(col)).join(", ");
   const where = buildWhereClause(schema, tableName, options.filters ?? []);
   const search = buildSearchClause(schema, tableName, {
     search: options.search?.search ?? null,
@@ -77,18 +79,18 @@ export function buildTableQuery(
   const selectedColumns = normalizeColumns(
     table,
     options.columns ?? table.columns.map((column) => column.name),
+    !isView,
   );
   const selectColumns = selectedColumns
-    .map((col) => escapeIdentifier(col))
+    .map((col) => escapeSqliteIdentifier(col))
     .join(", ");
   const orderBySql = orderBy ? ` order by ${orderBy}` : "";
   const offsetSql = offset > 0 ? ` offset ${offset}` : "";
-  const sql = `select ${selectColumns} from ${escapeIdentifier(
-    tableName,
-  )} ${whereSql}${orderBySql} limit ${pageSize + 1}${offsetSql}`;
-  const countSql = `select count(*) as count from ${escapeIdentifier(
-    tableName,
-  )} ${whereSql}`;
+  const fromSql = `from ${escapeSqliteIdentifier(tableName)}`;
+  const sql = `select ${selectColumns} ${fromSql}${
+    whereSql ? ` ${whereSql}` : ""
+  }${orderBySql} limit ${pageSize + 1}${offsetSql}`;
+  const countSql = `select count(*) ${fromSql}${whereSql ? ` ${whereSql}` : ""}`;
 
   return { sql, params, countSql };
 }
@@ -116,12 +118,13 @@ export async function fetchTablePage(
     options.size && options.size > 0 ? options.size : DEFAULT_PAGE_SIZE;
   const pageSize = Math.min(requestedSize, MAX_RETURNED_ROWS);
   const offset = options.next ?? 0;
+  const isView = table.type === "view";
   const orderColumns =
-    table.primaryKeys.length > 0 ? table.primaryKeys : ["rowid"];
+    table.primaryKeys.length > 0 ? table.primaryKeys : isView ? [] : ["rowid"];
   const sortColumn = options.sort?.column ?? null;
   const orderBy = sortColumn
-    ? `${escapeIdentifier(sortColumn)}${options.sort?.desc ? " desc" : ""}`
-    : orderColumns.map((col) => escapeIdentifier(col)).join(", ");
+    ? `${escapeSqliteIdentifier(sortColumn)}${options.sort?.desc ? " desc" : ""}`
+    : orderColumns.map((col) => escapeSqliteIdentifier(col)).join(", ");
   const where = buildWhereClause(schema, tableName, options.filters ?? []);
   const search = buildSearchClause(schema, tableName, {
     search: options.search?.search ?? null,
@@ -135,13 +138,16 @@ export async function fetchTablePage(
   const selectedColumns = normalizeColumns(
     table,
     options.columns ?? table.columns.map((column) => column.name),
+    !isView,
   );
   const selectColumns = selectedColumns
-    .map((col) => escapeIdentifier(col))
+    .map((col) => escapeSqliteIdentifier(col))
     .join(", ");
-  const sql = `select ${selectColumns} from ${escapeIdentifier(
-    tableName,
-  )} ${whereSql} order by ${orderBy} limit ? offset ?`;
+  const orderBySql = orderBy ? ` order by ${orderBy}` : "";
+  const fromSql = `from ${escapeSqliteIdentifier(tableName)}`;
+  const sql = `select ${selectColumns} ${fromSql}${
+    whereSql ? ` ${whereSql}` : ""
+  }${orderBySql} limit ? offset ?`;
   const { rows, columns } = await client.execute(sql, [
     ...where.params,
     ...search.params,
@@ -179,9 +185,9 @@ export async function fetchRow(
   }
 
   const whereClause = primaryKeys
-    .map((pk) => `${escapeIdentifier(pk)} = ?`)
+    .map((pk) => `${escapeSqliteIdentifier(pk)} = ?`)
     .join(" and ");
-  const sql = `select * from ${escapeIdentifier(
+  const sql = `select * from ${escapeSqliteIdentifier(
     tableName,
   )} where ${whereClause} limit 1`;
   const { rows } = await client.execute(sql, values);
@@ -213,9 +219,10 @@ export async function fetchTableCount(
     .filter(Boolean)
     .join(" and ");
   const whereSql = clauses ? `where ${clauses}` : "";
-  const sql = `select count(*) as count from (select * from ${escapeIdentifier(
-    tableName,
-  )} ${whereSql} limit ${COUNT_LIMIT + 1})`;
+  const countFromSql = `from ${escapeSqliteIdentifier(tableName)}`;
+  const sql = `select count(*) as count from (select * ${countFromSql}${
+    whereSql ? ` ${whereSql}` : ""
+  } limit ${COUNT_LIMIT + 1})`;
   const { rows } = await client.execute(sql, [
     ...where.params,
     ...search.params,
@@ -225,20 +232,16 @@ export async function fetchTableCount(
   return Number.isNaN(count) ? 0 : count;
 }
 
-function escapeIdentifier(name: string): string {
-  const escaped = name.replace(/"/g, '""');
-  return `"${escaped}"`;
-}
-
 function normalizeColumns(
   table: DatabaseSchema["tables"][string],
   columns: string[],
+  includeRowid: boolean,
 ): string[] {
   const all = new Set(table.columns.map((col) => col.name));
   const primaryKeys = table.primaryKeys;
   const selected = Array.from(new Set(columns.filter((col) => all.has(col))));
   if (primaryKeys.length === 0) {
-    if (!selected.includes("rowid")) {
+    if (includeRowid && !selected.includes("rowid")) {
       selected.unshift("rowid");
     }
   } else {

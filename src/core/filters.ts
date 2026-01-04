@@ -1,4 +1,5 @@
 import type { DatabaseSchema } from "../db/introspection.js";
+import { escapeSqliteIdentifier } from "./sqlite-escape.js";
 
 export type FilterOp =
   | "exact"
@@ -95,17 +96,17 @@ export function buildSearchClause(
     const params: string[] = [];
     if (search) {
       clauses.push(
-        `rowid in (select rowid from ${escapeIdentifier(
+        `rowid in (select rowid from ${escapeSqliteIdentifier(
           ftsTable,
-        )} where ${escapeIdentifier(ftsTable)} match ?)`,
+        )} where ${escapeSqliteIdentifier(ftsTable)} match ?)`,
       );
       params.push(search);
     }
     for (const [column, value] of Object.entries(searchColumns)) {
       clauses.push(
-        `rowid in (select rowid from ${escapeIdentifier(
+        `rowid in (select rowid from ${escapeSqliteIdentifier(
           ftsTable,
-        )} where ${escapeIdentifier(column)} match ?)`,
+        )} where ${escapeSqliteIdentifier(column)} match ?)`,
       );
       params.push(value);
     }
@@ -123,7 +124,7 @@ export function buildSearchClause(
 
   if (search) {
     clauses.push(
-      textColumns.map((column) => `${escapeIdentifier(column)} like ?`).join(" or "),
+      textColumns.map((column) => `${escapeSqliteIdentifier(column)} like ?`).join(" or "),
     );
     textColumns.forEach(() => params.push(`%${search}%`));
   }
@@ -132,7 +133,7 @@ export function buildSearchClause(
     if (!textColumns.includes(column)) {
       continue;
     }
-    clauses.push(`${escapeIdentifier(column)} like ?`);
+    clauses.push(`${escapeSqliteIdentifier(column)} like ?`);
     params.push(`%${value}%`);
   }
 
@@ -166,7 +167,7 @@ function buildFilterClause(
   filter: FilterCondition,
   params: unknown[],
 ): string | null {
-  const columnSql = escapeIdentifier(filter.column);
+  const columnSql = escapeSqliteIdentifier(filter.column);
   const values = filter.values;
   switch (filter.op) {
     case "exact":
@@ -206,7 +207,7 @@ function buildFilterClause(
       return addInClause(`${columnSql} not in`, values, params);
     case "arraycontains":
       return addValueClause(
-        `? in (select value from json_each(${escapeIdentifier(
+        `? in (select value from json_each(${escapeSqliteIdentifier(
           tableName,
         )}.${columnSql}))`,
         values,
@@ -214,7 +215,7 @@ function buildFilterClause(
       );
     case "arraynotcontains":
       return addValueClause(
-        `? not in (select value from json_each(${escapeIdentifier(
+        `? not in (select value from json_each(${escapeSqliteIdentifier(
           tableName,
         )}.${columnSql}))`,
         values,
@@ -293,9 +294,4 @@ function parseListValues(values: string[]): string[] {
     return raw.split(",").map((value) => value.trim());
   }
   return values.map((value) => value.trim());
-}
-
-function escapeIdentifier(name: string): string {
-  const escaped = name.replace(/"/g, '""');
-  return `"${escaped}"`;
 }

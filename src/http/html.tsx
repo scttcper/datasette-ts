@@ -1559,7 +1559,7 @@ async function renderQueryEditor(
           ) : null}
           <p>
             {!hideSql ? (
-              <button id="sql-format" type="button" hidden>Format SQL</button>
+              <Fragment><button id="sql-format" type="button" hidden>Format SQL</button>{" "}</Fragment>
             ) : null}
             <input type="submit" value="Run SQL" />
             {hideSql ? <input type="hidden" name="_hide_sql" value="1" /> : null}
