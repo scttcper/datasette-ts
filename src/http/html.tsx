@@ -1608,9 +1608,12 @@ async function buildIndexDatabaseInfo(
   const schema = await registry.getSchema(databaseName);
   const tables = Object.values(schema.tables).filter((table) => table.type !== "view");
   const incomingCounts = collectIncomingForeignKeyCounts(schema);
-  const hasInspectCounts = tables.every(
-    (table) => registry.getInspectTableCount(databaseName, table.name) !== null,
-  );
+  const isMutable = registry.getDatabase(databaseName)?.mutable ?? false;
+  const hasInspectCounts =
+    !isMutable &&
+    tables.every(
+      (table) => registry.getInspectTableCount(databaseName, table.name) !== null,
+    );
   const countsEnabled = hasInspectCounts
     ? true
     : await shouldComputeTableCounts(registry, databaseName);
