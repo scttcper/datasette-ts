@@ -2,6 +2,8 @@
 import { Fragment } from "hono/jsx";
 import type { Context } from "hono";
 import type { StatusCode } from "hono/utils/http-status";
+import { createHash } from "node:crypto";
+import { stat } from "node:fs/promises";
 
 import { fetchRow, fetchTableCount, fetchTablePage } from "../core/table.js";
 import type { DatabaseSchema } from "../db/introspection.js";
@@ -41,7 +43,7 @@ export async function handleHtmlRequest(
   if (isJson) {
     return renderPage(
       c,
-      <PageShell crumbs={[{ label: "Home", href: "/" }]} title="Error">
+      <PageShell crumbs={[{ label: "home", href: "/" }]} title="Error">
         <ErrorMessage message="JSON paths are not handled here." />
       </PageShell>,
       404,
@@ -53,15 +55,30 @@ export async function handleHtmlRequest(
     if (!auth.allowed("view-instance", { type: "instance" }, auth.actorFromRequest(c.req.raw))) {
       return renderPage(
         c,
-        <PageShell crumbs={[{ label: "Home", href: "/" }]} title="Forbidden">
+        <PageShell crumbs={[{ label: "home", href: "/" }]} title="Forbidden">
           <ErrorMessage message="view-instance is not allowed." />
         </PageShell>,
         403,
       );
     }
+    const databases = await Promise.all(
+      registry.listDatabases().map(async (db) => buildIndexDatabaseInfo(registry, db.name)),
+    );
+    const siteTitle = registry.getMetadata()?.title ?? "Datasette TS";
+    const pageTitle =
+      databases.length === 1
+        ? `Datasette TS: ${databases[0]?.name ?? ""}`.trim()
+        : siteTitle;
+    c.set("title", pageTitle);
+    c.set("bodyClass", "index");
+    c.set("alternateJson", "/.json");
     return renderPage(
       c,
-      <IndexView registry={registry} metadata={registry.getMetadata()} />,
+      <IndexView
+        metadata={registry.getMetadata()}
+        databases={databases}
+        title={siteTitle}
+      />,
     );
   }
 
@@ -69,7 +86,7 @@ export async function handleHtmlRequest(
   if (!databaseName) {
     return renderPage(
       c,
-      <PageShell crumbs={[{ label: "Home", href: "/" }]} title="Not Found">
+      <PageShell crumbs={[{ label: "home", href: "/" }]} title="Not Found">
         <ErrorMessage message="Database not found." />
       </PageShell>,
       404,
@@ -81,7 +98,7 @@ export async function handleHtmlRequest(
   if (!config) {
     return renderPage(
       c,
-      <PageShell crumbs={[{ label: "Home", href: "/" }]} title="Not Found">
+      <PageShell crumbs={[{ label: "home", href: "/" }]} title="Not Found">
         <ErrorMessage message="Database not found." />
       </PageShell>,
       404,
@@ -99,7 +116,7 @@ export async function handleHtmlRequest(
       return renderPage(
         c,
         <PageShell
-          crumbs={[{ label: "Home", href: "/" }]}
+          crumbs={[{ label: "home", href: "/" }]}
           title="Forbidden"
         >
           <ErrorMessage message="view-database is not allowed." />
@@ -107,6 +124,9 @@ export async function handleHtmlRequest(
         403,
       );
     }
+    c.set("title", databaseName);
+    c.set("bodyClass", `db db-${toCssClass(databaseName)}`);
+    c.set("alternateJson", `/${encodeURIComponent(databaseName)}.json`);
     return renderDatabase(c, registry, databaseName);
   }
 
@@ -134,7 +154,7 @@ export async function handleHtmlRequest(
         c,
         <PageShell
           crumbs={[
-            { label: "Home", href: "/" },
+            { label: "home", href: "/" },
             { label: databaseName, href: `/${encodeURIComponent(databaseName)}` },
           ]}
           title="Not Found"
@@ -157,7 +177,7 @@ export async function handleHtmlRequest(
           c,
           <PageShell
             crumbs={[
-              { label: "Home", href: "/" },
+              { label: "home", href: "/" },
               { label: databaseName, href: `/${encodeURIComponent(databaseName)}` },
               {
                 label: tableName,
@@ -177,21 +197,64 @@ export async function handleHtmlRequest(
       if (!row) {
         return renderPage(c, <ErrorMessage message="Row not found." />, 404);
       }
+      const table = schema.tables[tableName];
+      if (!table) {
+        return renderPage(c, <ErrorMessage message="Table not found." />, 404);
+      }
+      const rowColumns = table.columns.map((column) => column.name);
+      const labelConfig = resolveLabelExpansion(
+        registry,
+        schema,
+        databaseName,
+        tableName,
+        {
+          columns: rowColumns,
+          labelColumns: [],
+          labelsOn: true,
+          auth,
+          actor: auth.actorFromRequest(c.req.raw),
+        },
+      );
+      const labeledRow =
+        (
+          await applyLabelExpansion(
+            client,
+            [row],
+            labelConfig.specs,
+          )
+        )[0] ?? row;
+      c.set("title", `${databaseName}: ${tableName}`);
+      c.set(
+        "bodyClass",
+        `row db-${toCssClass(databaseName)} table-${toCssClass(tableName)}`,
+      );
+      c.set(
+        "alternateJson",
+        `/${encodeURIComponent(databaseName)}/${encodeURIComponent(
+          tableName,
+        )}/${encodeURIComponent(rowId)}.json`,
+      );
       const foreignKeyTables = await fetchIncomingForeignKeyTables(
         client,
         schema,
         databaseName,
         tableName,
-        row,
+        labeledRow,
       );
       return renderPage(
         c,
         <RowView
           databaseName={databaseName}
           tableName={tableName}
-          row={row}
+          row={labeledRow}
+          rowId={rowId}
+          columns={rowColumns}
+          columnDetails={table.columns}
+          primaryKeys={table.primaryKeys}
+          databaseColor={databaseColor(databaseName)}
           metadata={registry.getTableMetadata(databaseName, tableName)}
           foreignKeyTables={foreignKeyTables}
+          labelSpecs={labelConfig.specs}
         />,
       );
     }
@@ -230,7 +293,7 @@ export async function handleHtmlRequest(
         c,
         <PageShell
           crumbs={[
-            { label: "Home", href: "/" },
+            { label: "home", href: "/" },
             { label: databaseName, href: `/${encodeURIComponent(databaseName)}` },
           ]}
           title="Forbidden"
@@ -251,7 +314,7 @@ export async function handleHtmlRequest(
           c,
           <PageShell
             crumbs={[
-              { label: "Home", href: "/" },
+              { label: "home", href: "/" },
               { label: databaseName, href: `/${encodeURIComponent(databaseName)}` },
               {
                 label: tableName,
@@ -319,6 +382,17 @@ export async function handleHtmlRequest(
       search,
       rawWhere,
     });
+    const rowSummary = formatRowSummary({ count, filters, sort });
+    c.set("title", `${databaseName}: ${tableName}: ${rowSummary}`);
+    c.set(
+      "bodyClass",
+      `table db-${toCssClass(databaseName)} table-${toCssClass(tableName)}`,
+    );
+    c.set(
+      "alternateJson",
+      `/${encodeURIComponent(databaseName)}/${encodeURIComponent(tableName)}.json`,
+    );
+    c.set("includeTableJs", true);
     const facetResults = await computeFacetResults({
       client,
       schema,
@@ -346,6 +420,7 @@ export async function handleHtmlRequest(
           tableName,
         })}
         primaryKeys={table.primaryKeys}
+        databaseColor={databaseColor(databaseName)}
         next={page.next}
         count={count}
         metadata={registry.getTableMetadata(databaseName, tableName)}
@@ -371,26 +446,56 @@ export async function handleHtmlRequest(
 }
 
 function IndexView(props: {
-  registry: DatabaseRegistry;
   metadata: Metadata | null;
+  databases: Array<{
+    name: string;
+    tablesCount: number;
+    tablesAndViewsTruncated: string[];
+    tablesAndViewsMore: boolean;
+    color: string;
+  }>;
+  title: string;
 }) {
-  const title = props.metadata?.title ?? "Datasette TS";
   return (
-    <PageShell crumbs={[{ label: "Home", href: "/" }]} title={title}>
-      <div class="page-header">
-        <h1>{title}</h1>
-      </div>
-      <p class="table-actions">
-        <a href="/.json">View JSON</a>
-      </p>
-      <MetadataDescription metadata={props.metadata} />
-      <ul class="bullets">
-        {props.registry.listDatabases().map((db) => (
-          <li>
-            <a href={`/${encodeURIComponent(db.name)}`}>{db.name}</a>
-          </li>
-        ))}
-      </ul>
+    <PageShell crumbs={[{ label: "home", href: "/" }]} title={props.title}>
+      <h1>{props.title}</h1>
+      {props.databases.map((db) => {
+        return (
+          <Fragment>
+            <h2
+              style={`padding-left: 10px; border-left: 10px solid #${db.color}`}
+            >
+              <a href={`/${encodeURIComponent(db.name)}`}>{db.name}</a>
+            </h2>
+            <p>
+              {formatCount(db.tablesCount)} table
+              {db.tablesCount === 1 ? "" : "s"}
+            </p>
+            {db.tablesCount > 0 ? (
+              <p>
+                {db.tablesAndViewsTruncated.map((tableName, index) => (
+                  <Fragment>
+                    <a
+                      href={`/${encodeURIComponent(db.name)}/${encodeURIComponent(
+                        tableName,
+                      )}`}
+                    >
+                      {tableName}
+                    </a>
+                    {index < db.tablesAndViewsTruncated.length - 1 ? ", " : null}
+                  </Fragment>
+                ))}
+                {db.tablesAndViewsMore ? (
+                  <Fragment>
+                    ,{" "}
+                    <a href={`/${encodeURIComponent(db.name)}`}>...</a>
+                  </Fragment>
+                ) : null}
+              </p>
+            ) : null}
+          </Fragment>
+        );
+      })}
     </PageShell>
   );
 }
@@ -411,12 +516,15 @@ async function renderDatabase(
     c,
     <PageShell
       crumbs={[
-        { label: "Home", href: "/" },
+        { label: "home", href: "/" },
         { label: databaseName, href: `/${encodeURIComponent(databaseName)}` },
       ]}
       title={metadata?.title ?? databaseName}
     >
-      <div class="page-header">
+      <div
+        class="page-header"
+        style={`border-color: #${databaseColor(databaseName)}`}
+      >
         <h1>{metadata?.title ?? databaseName}</h1>
       </div>
       <p class="table-actions">
@@ -465,6 +573,7 @@ type TableViewProps = {
   columnDetails: { name: string; type: string; notNull: boolean }[];
   sortableColumns: string[];
   primaryKeys: string[];
+  databaseColor: string;
   next: number | null;
   count: number;
   metadata: TableMetadata | null;
@@ -491,10 +600,16 @@ function TableView(props: TableViewProps) {
   const columnDetailByName = new Map(
     props.columnDetails.map((detail) => [detail.name, detail]),
   );
+  const rowSummary = formatRowSummary({
+    count: props.count,
+    filters: props.filters,
+    sort: props.sort,
+  });
+  const pageTitle = `${props.databaseName}: ${props.tableName}: ${rowSummary}`;
   return (
     <PageShell
       crumbs={[
-        { label: "Home", href: "/" },
+        { label: "home", href: "/" },
         { label: props.databaseName, href: `/${encodeURIComponent(props.databaseName)}` },
         {
           label: props.tableName,
@@ -503,20 +618,16 @@ function TableView(props: TableViewProps) {
           )}`,
         },
       ]}
-      title={props.metadata?.title ?? props.tableName}
+      title={pageTitle}
     >
-      <div class="page-header">
+      <div
+        class="page-header"
+        style={`border-color: #${props.databaseColor}`}
+      >
         <h1>{props.metadata?.title ?? props.tableName}</h1>
       </div>
       <MetadataDescription metadata={props.metadata} />
-      <h3>
-        {formatCount(props.count)} row{props.count === 1 ? "" : "s"}
-        {props.sort?.column
-          ? ` sorted by ${props.sort.column}${
-              props.sort.desc ? " descending" : ""
-            }`
-          : ""}
-      </h3>
+      <h3>{rowSummary}</h3>
       <p class="export-links">
         This data as{" "}
         <a
@@ -699,9 +810,9 @@ function TableView(props: TableViewProps) {
         <FacetPanel facetResults={props.facetResults} />
       </div>
       {props.next !== null ? (
-        <a class="pager" href={nextPageUrl(props.requestUrl, props.next)}>
-          Next page
-        </a>
+        <p>
+          <a href={nextPageUrl(props.requestUrl, props.next)}>Next page</a>
+        </p>
       ) : null}
       <div id="export" class="advanced-export">
         <h3>Advanced export</h3>
@@ -809,6 +920,11 @@ type RowViewProps = {
   databaseName: string;
   tableName: string;
   row: Record<string, unknown>;
+  rowId: string;
+  columns: string[];
+  columnDetails: { name: string; type: string; notNull: boolean }[];
+  primaryKeys: string[];
+  databaseColor: string;
   metadata: TableMetadata | null;
   foreignKeyTables: {
     otherTable: string;
@@ -817,13 +933,26 @@ type RowViewProps = {
     count: number;
     link: string;
   }[];
+  labelSpecs: ReturnType<typeof resolveLabelExpansion>["specs"];
 };
 
 function RowView(props: RowViewProps) {
+  const labelSpecByColumn = new Map(
+    props.labelSpecs.map((spec) => [spec.column, spec]),
+  );
+  const columnDetailByName = new Map(
+    props.columnDetails.map((detail) => [detail.name, detail]),
+  );
+  const rowHeading = formatRowHeading({
+    tableName: props.tableName,
+    primaryKeys: props.primaryKeys,
+    row: props.row,
+    rowId: props.rowId,
+  });
   return (
     <PageShell
       crumbs={[
-        { label: "Home", href: "/" },
+        { label: "home", href: "/" },
         { label: props.databaseName, href: `/${encodeURIComponent(props.databaseName)}` },
         {
           label: props.tableName,
@@ -832,20 +961,68 @@ function RowView(props: RowViewProps) {
           )}`,
         },
       ]}
-      title={`${props.metadata?.title ?? props.tableName} row`}
+      title={`${props.databaseName}: ${props.tableName}`}
     >
-      <div class="page-header">
-        <h1>{props.metadata?.title ?? props.tableName} row</h1>
+      <div
+        class="page-header"
+        style={`border-color: #${props.databaseColor}`}
+      >
+        <h1>{rowHeading}</h1>
       </div>
+      {props.columns.length > 0 ? (
+        <style>
+          {`@media only screen and (max-width: 576px) {
+${props.columns
+  .map(
+    (column, index) =>
+      `    .rows-and-columns td:nth-of-type(${index + 1}):before { content: "${escapeCssString(
+        column,
+      )}"; }`,
+  )
+  .join("\n")}
+}`}
+        </style>
+      ) : null}
       <div class="table-wrapper">
         <table class="rows-and-columns">
+          <thead>
+            <tr>
+              {props.columns.map((column) => {
+                const detail = columnDetailByName.get(column);
+                const columnDescription = props.metadata?.columns?.[column];
+                return (
+                  <th
+                    class={`col-${toCssClass(column)}`}
+                    scope="col"
+                    data-column={column}
+                    data-is-pk={props.primaryKeys.includes(column) ? "1" : "0"}
+                    data-column-type={detail?.type?.toLowerCase() ?? ""}
+                    data-column-not-null={detail?.notNull ? "1" : "0"}
+                    data-column-description={columnDescription ?? undefined}
+                  >
+                    {column}
+                  </th>
+                );
+              })}
+            </tr>
+          </thead>
           <tbody>
-            {Object.entries(props.row).map(([key, value]) => (
-              <tr>
-                <th>{key}</th>
-                <td>{formatValue(value)}</td>
-              </tr>
-            ))}
+            <tr>
+              {props.columns.map((column) => (
+                <td
+                  class={`col-${toCssClass(column)} type-${valueTypeClass(
+                    props.row[column],
+                  )}`}
+                >
+                  {renderForeignKeyValue({
+                    databaseName: props.databaseName,
+                    column,
+                    labelSpecByColumn,
+                    value: props.row[column],
+                  })}
+                </td>
+              ))}
+            </tr>
           </tbody>
         </table>
       </div>
@@ -892,7 +1069,7 @@ async function renderCannedQuery(
       c,
       <PageShell
         crumbs={[
-          { label: "Home", href: "/" },
+          { label: "home", href: "/" },
           { label: databaseName, href: `/${encodeURIComponent(databaseName)}` },
           { label: queryName, href: `/${encodeURIComponent(databaseName)}/${encodeURIComponent(queryName)}` },
         ]}
@@ -918,7 +1095,7 @@ async function renderCannedQuery(
       c,
       <PageShell
         crumbs={[
-          { label: "Home", href: "/" },
+          { label: "home", href: "/" },
           { label: databaseName, href: `/${encodeURIComponent(databaseName)}` },
           { label: queryName, href: `/${encodeURIComponent(databaseName)}/${encodeURIComponent(queryName)}` },
         ]}
@@ -997,7 +1174,7 @@ async function renderQueryEditor(
       c,
       <PageShell
         crumbs={[
-          { label: "Home", href: "/" },
+          { label: "home", href: "/" },
           { label: databaseName, href: `/${encodeURIComponent(databaseName)}` },
           { label: "SQL", href: `/${encodeURIComponent(databaseName)}/-/query` },
         ]}
@@ -1025,7 +1202,7 @@ async function renderQueryEditor(
       c,
       <PageShell
         crumbs={[
-          { label: "Home", href: "/" },
+          { label: "home", href: "/" },
           { label: databaseName, href: `/${encodeURIComponent(databaseName)}` },
           { label: "SQL", href: `/${encodeURIComponent(databaseName)}/-/query` },
         ]}
@@ -1124,6 +1301,247 @@ function valueTypeClass(value: unknown): string {
     return "array";
   }
   return "json";
+}
+
+function formatRowSummary(input: {
+  count: number;
+  filters: ReturnType<typeof parseFiltersFromSearchParams>;
+  sort: ReturnType<typeof resolveSort>;
+}): string {
+  const parts: string[] = [];
+  parts.push(`${formatCount(input.count)} row${input.count === 1 ? "" : "s"}`);
+  const filterText = formatFilterSummary(input.filters);
+  if (filterText) {
+    parts.push(`where ${filterText}`);
+  }
+  if (input.sort?.column) {
+    parts.push(
+      `sorted by ${input.sort.column}${input.sort.desc ? " descending" : ""}`,
+    );
+  }
+  return parts.join(" ");
+}
+
+function formatFilterSummary(
+  filters: ReturnType<typeof parseFiltersFromSearchParams>,
+): string {
+  const clauses: string[] = [];
+  for (const filter of filters) {
+    const values = filter.values.length > 0 ? filter.values : [""];
+    for (const value of values) {
+      const clause = formatFilterClause(filter.column, filter.op, value);
+      if (clause) {
+        clauses.push(clause);
+      }
+    }
+  }
+  return clauses.join(" and ");
+}
+
+function formatFilterClause(
+  column: string,
+  op: string,
+  rawValue: string,
+): string {
+  switch (op) {
+    case "exact":
+      return `${column} = ${formatFilterValue(rawValue)}`;
+    case "not":
+      return `${column} != ${formatFilterValue(rawValue)}`;
+    case "contains":
+      return `${column} contains ${formatFilterValue(rawValue)}`;
+    case "notcontains":
+      return `${column} does not contain ${formatFilterValue(rawValue)}`;
+    case "endswith":
+      return `${column} ends with ${formatFilterValue(rawValue)}`;
+    case "startswith":
+      return `${column} starts with ${formatFilterValue(rawValue)}`;
+    case "gt":
+      return `${column} > ${formatFilterValue(rawValue)}`;
+    case "gte":
+      return `${column} >= ${formatFilterValue(rawValue)}`;
+    case "lt":
+      return `${column} < ${formatFilterValue(rawValue)}`;
+    case "lte":
+      return `${column} <= ${formatFilterValue(rawValue)}`;
+    case "like":
+      return `${column} like ${formatFilterValue(rawValue)}`;
+    case "notlike":
+      return `${column} not like ${formatFilterValue(rawValue)}`;
+    case "glob":
+      return `${column} glob ${formatFilterValue(rawValue)}`;
+    case "in":
+      return `${column} in ${formatFilterValue(rawValue)}`;
+    case "notin":
+      return `${column} not in ${formatFilterValue(rawValue)}`;
+    case "arraycontains":
+      return `${column} contains ${formatFilterValue(rawValue)}`;
+    case "arraynotcontains":
+      return `${column} does not contain ${formatFilterValue(rawValue)}`;
+    case "date":
+      return `${column} date ${formatFilterValue(rawValue)}`;
+    case "isnull":
+      return `${column} is null`;
+    case "notnull":
+      return `${column} is not null`;
+    case "isblank":
+      return `${column} is blank`;
+    case "notblank":
+      return `${column} is not blank`;
+    default:
+      return "";
+  }
+}
+
+function formatFilterValue(value: string): string {
+  if (value === "") {
+    return '""';
+  }
+  const num = Number(value);
+  if (!Number.isNaN(num) && value.trim() !== "") {
+    return value;
+  }
+  return JSON.stringify(value);
+}
+
+function formatRowHeading(input: {
+  tableName: string;
+  primaryKeys: string[];
+  row: Record<string, unknown>;
+  rowId: string;
+}): string {
+  const values =
+    input.primaryKeys.length > 0
+      ? input.primaryKeys.map((key) => formatRowHeadingValue(input.row[key]))
+      : input.rowId.split(",");
+  return `${input.tableName}: ${values.join(", ")}`;
+}
+
+function formatRowHeadingValue(value: unknown): string {
+  const raw = isExpandedLabel(value) ? value.value : value;
+  if (raw == null) {
+    return "null";
+  }
+  return String(raw);
+}
+
+function escapeCssString(value: string): string {
+  return value
+    .replace(/\\/g, "\\\\")
+    .replace(/"/g, '\\"')
+    .replace(/\n/g, " ");
+}
+
+const INDEX_TRUNCATE_AT = 5;
+
+async function buildIndexDatabaseInfo(
+  registry: DatabaseRegistry,
+  databaseName: string,
+): Promise<{
+  name: string;
+  tablesCount: number;
+  tablesAndViewsTruncated: string[];
+  tablesAndViewsMore: boolean;
+  color: string;
+}> {
+  const schema = await registry.getSchema(databaseName);
+  const tables = Object.values(schema.tables).filter((table) => table.type !== "view");
+  const incomingCounts = collectIncomingForeignKeyCounts(schema);
+  const countsEnabled = await shouldComputeTableCounts(registry, databaseName);
+  const client = countsEnabled ? await registry.openClient(databaseName) : null;
+  try {
+    const tableRows = await Promise.all(
+      tables.map(async (table) => {
+        const count = countsEnabled && client
+          ? await countTableRows(client, table.name)
+          : null;
+        const outgoing = filterSimpleForeignKeys(table.foreignKeys).length;
+        const incoming = incomingCounts.get(table.name) ?? 0;
+        return {
+          name: table.name,
+          count,
+          relationships: incoming + outgoing,
+        };
+      }),
+    );
+    const sorted = tableRows
+      .map((row) => ({
+        ...row,
+        relationships: countsEnabled ? 0 : row.relationships,
+      }))
+      .sort(
+        (a, b) =>
+          b.relationships - a.relationships ||
+          (Number(b.count ?? 0) - Number(a.count ?? 0)) ||
+          b.name.localeCompare(a.name),
+      )
+      .slice(0, INDEX_TRUNCATE_AT)
+      .map((table) => table.name);
+    return {
+      name: databaseName,
+      tablesCount: tables.length,
+      tablesAndViewsTruncated: sorted,
+      tablesAndViewsMore: tables.length > INDEX_TRUNCATE_AT,
+      color: databaseColor(databaseName),
+    };
+  } finally {
+    client?.close();
+  }
+}
+
+function collectIncomingForeignKeyCounts(schema: DatabaseSchema): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const table of Object.values(schema.tables)) {
+    const outgoing = filterSimpleForeignKeys(table.foreignKeys);
+    for (const fk of outgoing) {
+      counts.set(fk.table, (counts.get(fk.table) ?? 0) + 1);
+    }
+  }
+  return counts;
+}
+
+function filterSimpleForeignKeys(
+  foreignKeys: DatabaseSchema["tables"][string]["foreignKeys"],
+): DatabaseSchema["tables"][string]["foreignKeys"] {
+  const idCounts = new Map<number, number>();
+  for (const fk of foreignKeys) {
+    idCounts.set(fk.id, (idCounts.get(fk.id) ?? 0) + 1);
+  }
+  return foreignKeys.filter((fk) => idCounts.get(fk.id) === 1);
+}
+
+async function shouldComputeTableCounts(
+  registry: DatabaseRegistry,
+  databaseName: string,
+): Promise<boolean> {
+  const config = registry.getDatabase(databaseName);
+  if (!config) {
+    return false;
+  }
+  try {
+    const stats = await stat(config.filename);
+    return stats.size < 100 * 1024 * 1024;
+  } catch {
+    return false;
+  }
+}
+
+async function countTableRows(
+  client: SqliteClient,
+  tableName: string,
+): Promise<number> {
+  try {
+    const { rows } = await client.execute(
+      `select count(*) as count from (select * from ${escapeIdentifier(
+        tableName,
+      )} limit 10001)`,
+    );
+    const value = rows[0]?.count;
+    const parsed = typeof value === "number" ? value : Number(value ?? 0);
+    return Number.isNaN(parsed) ? 0 : parsed;
+  } catch {
+    return 0;
+  }
 }
 
 async function fetchIncomingForeignKeyTables(
@@ -1334,21 +1752,20 @@ function PageShell(props: {
 }) {
   return (
     <Fragment>
-      <header class="hd">
-        <nav>
-          <div class="crumbs">
-            {props.crumbs.map((crumb, index) => (
-              <Fragment>
-                {index > 0 ? <span> / </span> : null}
-                <a href={crumb.href}>{crumb.label}</a>
-              </Fragment>
-            ))}
-          </div>
-        </nav>
-      </header>
       <div class="not-footer">
+        <header class="hd">
+          <nav>
+            <p class="crumbs">
+              {props.crumbs.map((crumb, index) => (
+                <Fragment>
+                  <a href={crumb.href}>{crumb.label}</a>
+                  {index < props.crumbs.length - 1 ? " / " : null}
+                </Fragment>
+              ))}
+            </p>
+          </nav>
+        </header>
         <section class="content">
-          <title>{props.title}</title>
           {props.children}
         </section>
       </div>
@@ -1567,6 +1984,10 @@ function toCssClass(value: string): string {
 
 function formatCount(value: number): string {
   return new Intl.NumberFormat().format(value);
+}
+
+function databaseColor(name: string): string {
+  return createHash("md5").update(name).digest("hex").slice(0, 6);
 }
 
 function escapeIdentifier(name: string): string {

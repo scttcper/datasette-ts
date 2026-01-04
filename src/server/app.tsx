@@ -21,17 +21,43 @@ export function createApp(
 
   app.use(
     "*",
-    jsxRenderer(({ children }) => (
+    jsxRenderer(({ children }, c) => (
       <html>
         <head>
-          <meta charSet="utf-8" />
-          <meta name="viewport" content="width=device-width, initial-scale=1" />
-          <title>Datasette TS</title>
-          <link rel="stylesheet" href="/static/app.css" />
+          <title>{c.get("title") ?? "Datasette TS"}</title>
+          <link rel="stylesheet" href="/-/static/app.css" />
+          <meta
+            name="viewport"
+            content="width=device-width, initial-scale=1, shrink-to-fit=no"
+          />
+          {c.get("alternateJson") ? (
+            <link
+              rel="alternate"
+              type="application/json+datasette"
+              href={new URL(c.get("alternateJson"), c.req.url).toString()}
+            />
+          ) : null}
         </head>
-        <body>
+        <body class={c.get("bodyClass") ?? ""}>
           {children}
-          <script src="/static/table.js" defer></script>
+          <script>
+            {`document.body.addEventListener("click", (ev) => {
+  var target = ev.target;
+  var detailsClickedWithin = null;
+  while (target && target.tagName != "DETAILS") {
+    target = target.parentNode;
+  }
+  if (target && target.tagName == "DETAILS") {
+    detailsClickedWithin = target;
+  }
+  Array.from(document.getElementsByTagName("details"))
+    .filter((details) => details.open && details != detailsClickedWithin)
+    .forEach((details) => (details.open = false));
+});`}
+          </script>
+          {c.get("includeTableJs") ? (
+            <script src="/-/static/table.js" defer></script>
+          ) : null}
         </body>
       </html>
     )),
@@ -41,6 +67,19 @@ export function createApp(
     app.get("/static/*", async (c) => {
       const rawPath = new URL(c.req.url).pathname;
       const relativePath = rawPath.replace(/^\/static\//, "/");
+      const asset = await assets.get(relativePath);
+      if (!asset) {
+        return c.notFound();
+      }
+      return new Response(asset.body as BodyInit, {
+        headers: {
+          "content-type": asset.contentType,
+        },
+      });
+    });
+    app.get("/-/static/*", async (c) => {
+      const rawPath = new URL(c.req.url).pathname;
+      const relativePath = rawPath.replace(/^\/-\/static\//, "/");
       const asset = await assets.get(relativePath);
       if (!asset) {
         return c.notFound();
