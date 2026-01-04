@@ -1,4 +1,8 @@
+import { stat } from "node:fs/promises";
+import { join } from "node:path";
+
 import { DatabaseRegistry } from "./core/registry.js";
+import { loadInspectData } from "./core/inspect.js";
 import { loadMetadata } from "./core/metadata.js";
 import { AuthManager } from "./core/auth.js";
 import { startServer } from "./server/index.js";
@@ -6,15 +10,21 @@ import { startServer } from "./server/index.js";
 const DEFAULT_DB = "data.db";
 
 type CliOptions = {
-  databases: { name: string; filename: string }[];
+  databases: { name: string; filename: string; mutable?: boolean }[];
   metadata?: Awaited<ReturnType<typeof loadMetadata>> | null;
+  inspectData?: Awaited<ReturnType<typeof loadInspectData>> | null;
   port?: number;
   hostname?: string;
   root?: boolean;
+  mutable?: boolean;
 };
 
 const options = await parseArgs(process.argv.slice(2));
-const registry = new DatabaseRegistry(options.databases, options.metadata ?? null);
+const registry = new DatabaseRegistry(
+  options.databases,
+  options.metadata ?? null,
+  options.inspectData ?? null,
+);
 const auth = new AuthManager(
   options.root !== undefined ? { rootEnabled: options.root } : undefined,
 );
@@ -41,11 +51,13 @@ if (rootToken) {
 }
 
 async function parseArgs(args: string[]): Promise<CliOptions> {
-  const databases: { name: string; filename: string }[] = [];
+  const databasePaths: string[] = [];
   let port: number | undefined;
   let hostname: string | undefined;
   let metadataFile: string | undefined;
+  let inspectFile: string | undefined;
   let root = false;
+  let mutable = true;
 
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
@@ -76,19 +88,50 @@ async function parseArgs(args: string[]): Promise<CliOptions> {
       }
       continue;
     }
+    if (arg === "--inspect-file") {
+      const value = args[index + 1];
+      if (value) {
+        inspectFile = value;
+        index += 1;
+      }
+      continue;
+    }
     if (arg === "--root") {
       root = true;
       continue;
     }
-    databases.push({ name: deriveName(arg), filename: arg });
+    if (arg === "--immutable") {
+      mutable = false;
+      continue;
+    }
+    if (arg === "--mutable") {
+      mutable = true;
+      continue;
+    }
+    databasePaths.push(arg);
   }
 
-  if (databases.length === 0) {
-    databases.push({ name: deriveName(DEFAULT_DB), filename: DEFAULT_DB });
+  if (databasePaths.length === 0) {
+    databasePaths.push(DEFAULT_DB);
   }
+  const databases = databasePaths.map((filename) => ({
+    name: deriveName(filename),
+    filename,
+    mutable,
+  }));
 
   const metadata = await loadMetadata(metadataFile);
-  const result: CliOptions = { databases, root };
+  if (!inspectFile) {
+    const defaultInspect = join(process.cwd(), "inspect-data.json");
+    try {
+      await stat(defaultInspect);
+      inspectFile = defaultInspect;
+    } catch {
+      inspectFile = undefined;
+    }
+  }
+  const inspectData = await loadInspectData(inspectFile);
+  const result: CliOptions = { databases, root, mutable };
   if (port !== undefined) {
     result.port = port;
   }
@@ -97,6 +140,9 @@ async function parseArgs(args: string[]): Promise<CliOptions> {
   }
   if (metadata !== undefined) {
     result.metadata = metadata;
+  }
+  if (inspectData !== undefined) {
+    result.inspectData = inspectData;
   }
   return result;
 }

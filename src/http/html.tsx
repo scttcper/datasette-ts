@@ -2,10 +2,14 @@
 import { Fragment } from "hono/jsx";
 import type { Context } from "hono";
 import type { StatusCode } from "hono/utils/http-status";
-import { createHash } from "node:crypto";
 import { stat } from "node:fs/promises";
 
-import { fetchRow, fetchTableCount, fetchTablePage } from "../core/table.js";
+import {
+  COUNT_LIMIT,
+  fetchRow,
+  fetchTableCount,
+  fetchTablePage,
+} from "../core/table.js";
 import type { DatabaseSchema } from "../db/introspection.js";
 import type { SqliteClient } from "../db/sqlite/types.js";
 import type { DatabaseRegistry } from "../core/registry.js";
@@ -225,6 +229,7 @@ export async function handleHtmlRequest(
         )[0] ?? row;
       c.set("headStyle", responsiveTableStyle(rowColumns));
       c.set("title", `${databaseName}: ${tableName}`);
+      const databaseColor = await registry.getDatabaseColor(databaseName);
       c.set(
         "bodyClass",
         `row db-${toCssClass(databaseName)} table-${toCssClass(tableName)}`,
@@ -252,7 +257,7 @@ export async function handleHtmlRequest(
           columns={rowColumns}
           columnDetails={table.columns}
           primaryKeys={table.primaryKeys}
-          databaseColor={databaseColor(databaseName)}
+          databaseColor={databaseColor}
           metadata={registry.getTableMetadata(databaseName, tableName)}
           foreignKeyTables={foreignKeyTables}
           labelSpecs={labelConfig.specs}
@@ -378,13 +383,30 @@ export async function handleHtmlRequest(
       page.rows,
       labelConfig.specs,
     );
-    const count = await fetchTableCount(client, schema, tableName, {
+    const hasFilters =
+      filters.length > 0 ||
+      rawWhere.length > 0 ||
+      Boolean(search.search);
+    const isMutable = registry.getDatabase(databaseName)?.mutable ?? false;
+    const inspectCount =
+      !isMutable && !hasFilters
+        ? registry.getInspectTableCount(databaseName, tableName)
+        : null;
+    const count =
+      inspectCount ??
+      (await fetchTableCount(client, schema, tableName, {
+        filters,
+        search,
+        rawWhere,
+      }));
+    const rowSummaryForTitle = formatRowSummary({
+      count,
       filters,
-      search,
-      rawWhere,
+      sort,
+      displayLimitAsGreater: false,
     });
-    const rowSummary = formatRowSummary({ count, filters, sort });
-    c.set("title", `${databaseName}: ${tableName}: ${rowSummary}`);
+    c.set("title", `${databaseName}: ${tableName}: ${rowSummaryForTitle}`);
+    const databaseColor = await registry.getDatabaseColor(databaseName);
     c.set(
       "bodyClass",
       `table db-${toCssClass(databaseName)} table-${toCssClass(tableName)}`,
@@ -425,7 +447,7 @@ export async function handleHtmlRequest(
           tableName,
         })}
         primaryKeys={table.primaryKeys}
-        databaseColor={databaseColor(databaseName)}
+        databaseColor={databaseColor}
         next={page.next}
         count={count}
         metadata={registry.getTableMetadata(databaseName, tableName)}
@@ -513,6 +535,7 @@ async function renderDatabase(
   const schema = await registry.getSchema(databaseName);
   const metadata = registry.getDatabaseMetadata(databaseName);
   const cannedQueries = registry.getCannedQueries(databaseName);
+  const databaseColor = await registry.getDatabaseColor(databaseName);
   const tables = Object.values(schema.tables).sort((a, b) =>
     a.name.localeCompare(b.name),
   );
@@ -528,7 +551,7 @@ async function renderDatabase(
     >
       <div
         class="page-header"
-        style={`border-color: #${databaseColor(databaseName)}`}
+        style={`border-color: #${databaseColor}`}
       >
         <h1>{metadata?.title ?? databaseName}</h1>
       </div>
@@ -605,12 +628,19 @@ function TableView(props: TableViewProps) {
   const columnDetailByName = new Map(
     props.columnDetails.map((detail) => [detail.name, detail]),
   );
-  const rowSummary = formatRowSummary({
+  const rowSummaryForTitle = formatRowSummary({
     count: props.count,
     filters: props.filters,
     sort: props.sort,
+    displayLimitAsGreater: false,
   });
-  const pageTitle = `${props.databaseName}: ${props.tableName}: ${rowSummary}`;
+  const rowSummaryForDisplay = formatRowSummary({
+    count: props.count,
+    filters: props.filters,
+    sort: props.sort,
+    displayLimitAsGreater: true,
+  });
+  const pageTitle = `${props.databaseName}: ${props.tableName}: ${rowSummaryForTitle}`;
   const showLinkColumn = props.primaryKeys.length !== 1;
   const displayColumns = showLinkColumn ? ["Link", ...props.columns] : props.columns;
   const linkKeys =
@@ -635,7 +665,7 @@ function TableView(props: TableViewProps) {
       >
         <h1>{props.metadata?.title ?? props.tableName}</h1>
       </div>
-      <h3>{rowSummary}</h3>
+      <h3>{rowSummaryForDisplay}</h3>
       <form
         class="filters"
         action={`/${encodeURIComponent(props.databaseName)}/${encodeURIComponent(
@@ -1376,9 +1406,10 @@ function formatRowSummary(input: {
   count: number;
   filters: ReturnType<typeof parseFiltersFromSearchParams>;
   sort: ReturnType<typeof resolveSort>;
+  displayLimitAsGreater: boolean;
 }): string {
   const parts: string[] = [];
-  parts.push(`${formatCount(input.count)} row${input.count === 1 ? "" : "s"}`);
+  parts.push(formatRowSummaryCount(input.count, input.displayLimitAsGreater));
   const filterText = formatFilterSummary(input.filters);
   if (filterText) {
     parts.push(`where ${filterText}`);
@@ -1389,6 +1420,13 @@ function formatRowSummary(input: {
     );
   }
   return parts.join(" ");
+}
+
+function formatRowSummaryCount(count: number, displayLimitAsGreater: boolean): string {
+  if (displayLimitAsGreater && count === COUNT_LIMIT + 1) {
+    return `>${formatCount(COUNT_LIMIT)} rows`;
+  }
+  return `${formatCount(count)} row${count === 1 ? "" : "s"}`;
 }
 
 function formatFilterSummary(
@@ -1570,14 +1608,21 @@ async function buildIndexDatabaseInfo(
   const schema = await registry.getSchema(databaseName);
   const tables = Object.values(schema.tables).filter((table) => table.type !== "view");
   const incomingCounts = collectIncomingForeignKeyCounts(schema);
-  const countsEnabled = await shouldComputeTableCounts(registry, databaseName);
-  const client = countsEnabled ? await registry.openClient(databaseName) : null;
+  const hasInspectCounts = tables.every(
+    (table) => registry.getInspectTableCount(databaseName, table.name) !== null,
+  );
+  const countsEnabled = hasInspectCounts
+    ? true
+    : await shouldComputeTableCounts(registry, databaseName);
+  const client =
+    !hasInspectCounts && countsEnabled ? await registry.openClient(databaseName) : null;
   try {
     const tableRows = await Promise.all(
       tables.map(async (table) => {
-        const count = countsEnabled && client
-          ? await countTableRows(client, table.name)
-          : null;
+        const inspectCount = registry.getInspectTableCount(databaseName, table.name);
+        const count =
+          inspectCount ??
+          (countsEnabled && client ? await countTableRows(client, table.name) : null);
         const outgoing = filterSimpleForeignKeys(table.foreignKeys).length;
         const incoming = incomingCounts.get(table.name) ?? 0;
         return {
@@ -1600,13 +1645,13 @@ async function buildIndexDatabaseInfo(
       )
       .slice(0, INDEX_TRUNCATE_AT)
       .map((table) => table.name);
-    return {
-      name: databaseName,
-      tablesCount: tables.length,
-      tablesAndViewsTruncated: sorted,
-      tablesAndViewsMore: tables.length > INDEX_TRUNCATE_AT,
-      color: databaseColor(databaseName),
-    };
+  return {
+    name: databaseName,
+    tablesCount: tables.length,
+    tablesAndViewsTruncated: sorted,
+    tablesAndViewsMore: tables.length > INDEX_TRUNCATE_AT,
+    color: await registry.getDatabaseColor(databaseName),
+  };
   } finally {
     client?.close();
   }
@@ -2109,10 +2154,6 @@ function toCssClass(value: string): string {
 
 function formatCount(value: number): string {
   return new Intl.NumberFormat().format(value);
-}
-
-function databaseColor(name: string): string {
-  return createHash("md5").update(name).digest("hex").slice(0, 6);
 }
 
 function escapeIdentifier(name: string): string {

@@ -10,6 +10,8 @@ export type TablePage = {
   next: number | null;
 };
 
+export const COUNT_LIMIT = 10000;
+
 const DEFAULT_PAGE_SIZE = 100;
 const MAX_RETURNED_ROWS = 1000;
 
@@ -133,9 +135,9 @@ export async function fetchTableCount(
     .filter(Boolean)
     .join(" and ");
   const whereSql = clauses ? `where ${clauses}` : "";
-  const sql = `select count(*) as count from ${escapeIdentifier(
+  const sql = `select count(*) as count from (select * from ${escapeIdentifier(
     tableName,
-  )} ${whereSql}`;
+  )} ${whereSql} limit ${COUNT_LIMIT + 1})`;
   const { rows } = await client.execute(sql, [
     ...where.params,
     ...search.params,
