@@ -19,21 +19,12 @@ export function openBunSqlite(options: SqliteOpenOptions): SqliteClient {
     readOnly: options.readOnly ?? true,
     orm,
     async execute(sql, params) {
-      try {
-        const stmt = db.query(sql) as BunStatement;
-        const rows = stmt.all(params ?? []);
-        const columns =
-          stmt.columns?.map((column) => column.name) ??
-          Object.keys(rows[0] ?? {});
-        return { rows, columns };
-      } catch (error) {
-        console.error("SQLite error", {
-          sql,
-          params: params ?? [],
-          error,
-        });
-        throw error;
-      }
+      const stmt = db.query(sql) as BunStatement;
+      const rows = stmt.all(params ?? []);
+      const columns =
+        stmt.columns?.map((column) => column.name) ??
+        Object.keys(rows[0] ?? {});
+      return { rows, columns };
     },
     close() {
       db.close();
