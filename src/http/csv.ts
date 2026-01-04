@@ -5,6 +5,7 @@ import { resolveSelectedColumns } from "../core/columns.js";
 import { resolveSort } from "../core/sort.js";
 import type { AuthManager } from "../core/auth.js";
 import { applyLabelExpansion, resolveLabelExpansion } from "../core/labels.js";
+import { executeSelectQuery } from "../core/query.js";
 
 export type CsvHandler = (request: Request) => Promise<Response>;
 
@@ -22,16 +23,11 @@ export function createCsvHandler(
     }
 
     const segments = basePath.split("/").filter(Boolean).map(decodeURIComponent);
-    if (segments.length < 2) {
-      return new Response("CSV export requires a database and table path.", {
-        status: 400,
-      });
-    }
-
     const databaseName = segments[0];
     const tableName = segments[1];
     const rowId = segments[2];
-    if (!databaseName || !tableName) {
+    const sql = url.searchParams.get("sql") ?? "";
+    if (!databaseName || (!tableName && !sql.trim())) {
       return new Response("CSV export requires a database and table path.", {
         status: 400,
       });
@@ -49,6 +45,35 @@ export function createCsvHandler(
 
     const client = await registry.openClient(databaseName);
     try {
+      if (!tableName && sql.trim()) {
+        const actor = auth.actorFromRequest(request);
+        const allowed = auth.allowed(
+          "execute-sql",
+          { type: "database", database: databaseName },
+          actor,
+        );
+        if (!allowed) {
+          return new Response("execute-sql is not allowed.", { status: 403 });
+        }
+        const params = collectQueryParams(url.searchParams);
+        const result = await executeSelectQuery({
+          client,
+          sql,
+          params,
+          maxRows: DEFAULT_CSV_LIMIT,
+        });
+        const csv = rowsToCsv(result.columns, result.rows);
+        const headers = new Headers({
+          "content-type": "text/csv; charset=utf-8",
+        });
+        if (url.searchParams.has("_dl")) {
+          headers.set(
+            "content-disposition",
+            `attachment; filename="${databaseName}.csv"`,
+          );
+        }
+        return new Response(csv, { headers });
+      }
       const schema = await registry.getSchema(databaseName);
       const table = schema.tables[tableName];
       if (!table) {
@@ -175,6 +200,17 @@ function parseCsvPath(pathname: string): {
     return { basePath: trimmed, isCsv: false };
   }
   return { basePath: trimmed.slice(0, -4), isCsv: true };
+}
+
+function collectQueryParams(params: URLSearchParams): Record<string, string | null> {
+  const collected: Record<string, string | null> = {};
+  for (const [key, value] of params.entries()) {
+    if (key === "sql" || key.startsWith("_")) {
+      continue;
+    }
+    collected[key] = value;
+  }
+  return collected;
 }
 
 function rowsToCsv(

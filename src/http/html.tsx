@@ -137,7 +137,7 @@ export async function handleHtmlRequest(
     c.set("title", databaseName);
     c.set("bodyClass", `db db-${toCssClass(databaseName)}`);
     c.set("alternateJson", `/${encodeURIComponent(databaseName)}.json`);
-    return renderDatabase(c, registry, databaseName);
+    return renderDatabase(c, registry, databaseName, auth);
   }
 
   if (tableName === "-" && rowId === "query") {
@@ -557,6 +557,7 @@ async function renderDatabase(
   c: Context,
   registry: DatabaseRegistry,
   databaseName: string,
+  auth: AuthManager,
 ): Promise<Response> {
   const schema = await registry.getSchema(databaseName);
   const metadata = registry.getDatabaseMetadata(databaseName);
@@ -565,6 +566,16 @@ async function renderDatabase(
   const tables = Object.values(schema.tables).sort((a, b) =>
     a.name.localeCompare(b.name),
   );
+  const allowExecuteSql = auth.allowed(
+    "execute-sql",
+    { type: "database", database: databaseName },
+    auth.actorFromRequest(c.req.raw),
+  );
+  const editorSchemaJson = JSON.stringify(buildEditorSchema(schema));
+  const defaultSql =
+    tables.length > 0
+      ? `select * from ${escapeSqliteIdentifier(tables[0]?.name ?? "")}`
+      : "select sqlite_version()";
 
   return renderPage(
     c,
@@ -587,6 +598,77 @@ async function renderDatabase(
         <a href={`/${encodeURIComponent(databaseName)}/-/query`}>SQL</a>
       </p>
       <MetadataDescription metadata={metadata} />
+      {allowExecuteSql ? (
+        <form
+          class="sql core"
+          method="get"
+          action={`/${encodeURIComponent(databaseName)}`}
+        >
+          <h3>Custom SQL query</h3>
+          <p>
+            <textarea
+              id="sql-editor"
+              name="sql"
+              rows={sqlTextRows(defaultSql, 6)}
+              style={`height: ${sqlTextRows(defaultSql, 6)}em`}
+            >
+              {defaultSql}
+            </textarea>
+          </p>
+          <p>
+            <button id="sql-format" type="button" hidden>Format SQL</button>{" "}
+            <input type="submit" value="Run SQL" />
+          </p>
+          <script
+            id="sql-schema"
+            type="application/json"
+            dangerouslySetInnerHTML={{ __html: editorSchemaJson }}
+          ></script>
+          <script src="/-/static/sql-formatter-2.3.3.min.js" defer></script>
+          <script src="/-/static/cm-editor-6.0.1.bundle.js"></script>
+          <script
+            dangerouslySetInnerHTML={{
+              __html: `window.addEventListener("DOMContentLoaded", () => {
+  const schemaEl = document.getElementById("sql-schema");
+  const schema = schemaEl ? JSON.parse(schemaEl.textContent || "{}") : {};
+  const sqlFormat = document.querySelector("button#sql-format");
+  const sqlInput = document.querySelector("textarea#sql-editor");
+  if (sqlFormat) {
+    sqlFormat.hidden = false;
+  }
+  if (sqlInput && window.cm && typeof window.cm.editorFromTextArea === "function") {
+    const editor = (window.editor = window.cm.editorFromTextArea(sqlInput, {
+      schema,
+    }));
+    if (sqlFormat && window.sqlFormatter) {
+      sqlFormat.addEventListener("click", () => {
+        const formatted = window.sqlFormatter.format(editor.state.doc.toString());
+        editor.dispatch({
+          changes: {
+            from: 0,
+            to: editor.state.doc.length,
+            insert: formatted,
+          },
+        });
+      });
+    }
+  }
+});`,
+            }}
+          ></script>
+          <style>
+            {`.cm-editor {
+  resize: both;
+  overflow: hidden;
+  width: 80%;
+  border: 1px solid #ddd;
+}
+.cm-completionIcon {
+  box-sizing: content-box;
+}`}
+          </style>
+        </form>
+      ) : null}
       {Object.keys(cannedQueries).length > 0 ? (
         <div class="db-table">
           <h2>Queries</h2>
@@ -1230,6 +1312,15 @@ async function renderCannedQuery(
   try {
     const params = collectQueryParams(c.req.url);
     const namedParams = extractNamedParams(sql);
+    const exportParams = buildQueryExportParams({ params });
+    const exportJsonUrl = buildQueryExportUrl(
+      `/${encodeURIComponent(databaseName)}/${encodeURIComponent(queryName)}.json`,
+      exportParams,
+    );
+    const exportCsvUrl = buildQueryExportUrl(
+      `/${encodeURIComponent(databaseName)}/${encodeURIComponent(queryName)}.csv`,
+      exportParams,
+    );
     let result: Awaited<ReturnType<typeof executeSelectQuery>> | null = null;
     let error: string | null = null;
     try {
@@ -1259,7 +1350,7 @@ async function renderCannedQuery(
           <p class="metadata-description">{canned.description}</p>
         ) : null}
         <form
-          class="sql"
+          class="sql core"
           method="get"
           action={`/${encodeURIComponent(databaseName)}/${encodeURIComponent(
             queryName,
@@ -1290,6 +1381,14 @@ async function renderCannedQuery(
             <input type="submit" value="Run SQL" />
           </p>
         </form>
+        {result ? (
+          <p class="export-links">
+            This data as{" "}
+            <a href={exportJsonUrl}>json</a>
+            ,{" "}
+            <a href={exportCsvUrl}>CSV</a>
+          </p>
+        ) : null}
         {error ? <p class="error">{error}</p> : null}
         {result ? (
           <div class="table-wrapper">
@@ -1382,6 +1481,15 @@ async function renderQueryEditor(
     const editorSchemaJson = JSON.stringify(editorSchema);
     const metadata = registry.getDatabaseMetadata(databaseName);
     const databaseColor = await registry.getDatabaseColor(databaseName);
+    const exportParams = buildQueryExportParams({ sql, params });
+    const exportJsonUrl = buildQueryExportUrl(
+      `/${encodeURIComponent(databaseName)}.json`,
+      exportParams,
+    );
+    const exportCsvUrl = buildQueryExportUrl(
+      `/${encodeURIComponent(databaseName)}.csv`,
+      exportParams,
+    );
     let result: Awaited<ReturnType<typeof executeSelectQuery>> | null = null;
     let error: string | null = null;
     if (sql.trim()) {
@@ -1407,7 +1515,7 @@ async function renderQueryEditor(
           <h1>{metadata?.title ?? databaseName}</h1>
         </div>
         <form
-          class="sql"
+          class="sql core"
           method="get"
           action={`/${encodeURIComponent(databaseName)}`}
         >
@@ -1423,7 +1531,14 @@ async function renderQueryEditor(
             <input type="hidden" name="sql" value={sql} />
           ) : (
             <p>
-              <textarea id="sql-editor" name="sql" rows={sqlRows}>{sql}</textarea>
+              <textarea
+                id="sql-editor"
+                name="sql"
+                rows={sqlRows}
+                style={`height: ${sqlRows}em`}
+              >
+                {sql}
+              </textarea>
             </p>
           )}
           {namedParams.length > 0 ? (
@@ -1450,6 +1565,14 @@ async function renderQueryEditor(
             {hideSql ? <input type="hidden" name="_hide_sql" value="1" /> : null}
           </p>
         </form>
+        {result ? (
+          <p class="export-links">
+            This data as{" "}
+            <a href={exportJsonUrl}>json</a>
+            ,{" "}
+            <a href={exportCsvUrl}>CSV</a>
+          </p>
+        ) : null}
         {error ? <p class="error">{error}</p> : null}
         {result ? (
           <div class="table-wrapper">
@@ -1601,6 +1724,35 @@ function truncateUrl(url: string, length: number): string {
     return `${rest.slice(0, Math.max(0, length - 1 - ext.length))}….${ext}`;
   }
   return `${url.slice(0, Math.max(0, length - 1))}…`;
+}
+
+function buildQueryExportParams(input: {
+  sql?: string;
+  params: Record<string, string | null>;
+}): string {
+  const search = new URLSearchParams();
+  if (input.sql !== undefined) {
+    search.set("sql", input.sql);
+  }
+  for (const [key, value] of Object.entries(input.params)) {
+    if (value == null) {
+      continue;
+    }
+    search.set(key, value);
+  }
+  return search.toString();
+}
+
+function buildQueryExportUrl(base: string, params: string): string {
+  if (!params) {
+    return base;
+  }
+  return `${base}?${params}`;
+}
+
+function escapeSqliteIdentifier(value: string): string {
+  const escaped = value.replace(/"/g, '""');
+  return `"${escaped}"`;
 }
 
 function valueTypeClass(value: unknown): string {
