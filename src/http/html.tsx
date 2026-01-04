@@ -223,6 +223,7 @@ export async function handleHtmlRequest(
             labelConfig.specs,
           )
         )[0] ?? row;
+      c.set("headStyle", responsiveTableStyle(rowColumns));
       c.set("title", `${databaseName}: ${tableName}`);
       c.set(
         "bodyClass",
@@ -393,6 +394,10 @@ export async function handleHtmlRequest(
       `/${encodeURIComponent(databaseName)}/${encodeURIComponent(tableName)}.json`,
     );
     c.set("includeTableJs", true);
+    c.set("allowFacet", true);
+    const displayColumns =
+      table.primaryKeys.length !== 1 ? ["Link", ...page.columns] : page.columns;
+    c.set("headStyle", responsiveTableStyle(displayColumns));
     const facetResults = await computeFacetResults({
       client,
       schema,
@@ -606,6 +611,10 @@ function TableView(props: TableViewProps) {
     sort: props.sort,
   });
   const pageTitle = `${props.databaseName}: ${props.tableName}: ${rowSummary}`;
+  const showLinkColumn = props.primaryKeys.length !== 1;
+  const displayColumns = showLinkColumn ? ["Link", ...props.columns] : props.columns;
+  const linkKeys =
+    props.primaryKeys.length > 0 ? props.primaryKeys : ["rowid"];
   return (
     <PageShell
       crumbs={[
@@ -626,83 +635,143 @@ function TableView(props: TableViewProps) {
       >
         <h1>{props.metadata?.title ?? props.tableName}</h1>
       </div>
-      <MetadataDescription metadata={props.metadata} />
       <h3>{rowSummary}</h3>
+      <form
+        class="filters"
+        action={`/${encodeURIComponent(props.databaseName)}/${encodeURIComponent(
+          props.tableName,
+        )}`}
+        method="get"
+      >
+        {supportsSearchForColumns(props.columnDetails) ? (
+          <div class="search-row">
+            <label for="_search">Search:</label>
+            <input id="_search" type="search" name="_search" value={props.search} />
+          </div>
+        ) : null}
+        {props.filters.map((filter, index) => (
+          <div class="filter-row">
+            <div class="select-wrapper">
+              <select name={`_filter_column_${index + 1}`}>
+                <option value="">- remove filter -</option>
+                {filterColumns(props.allColumns).map((column) => (
+                  <option value={column} selected={column === filter.column}>
+                    {column}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div class="select-wrapper filter-op">
+              <select name={`_filter_op_${index + 1}`}>
+                {FILTER_OPERATORS.map((op) => (
+                  <option value={op.value} selected={op.value === filter.op}>
+                    {op.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <input
+              type="text"
+              name={`_filter_value_${index + 1}`}
+              class="filter-value"
+              value={filter.values[0] ?? ""}
+            />
+          </div>
+        ))}
+        <div class="filter-row">
+          <div class="select-wrapper">
+            <select name="_filter_column">
+              <option value="">- column -</option>
+              {filterColumns(props.allColumns).map((column) => (
+                <option value={column}>{column}</option>
+              ))}
+            </select>
+          </div>
+          <div class="select-wrapper filter-op">
+            <select name="_filter_op">
+              {FILTER_OPERATORS.map((op) => (
+                <option value={op.value}>{op.label}</option>
+              ))}
+            </select>
+          </div>
+          <input type="text" name="_filter_value" class="filter-value" />
+        </div>
+        <div class="filter-row">
+          {props.sortableColumns.length > 0 ? (
+            <Fragment>
+              <div class="select-wrapper small-screen-only">
+                <select name="_sort" id="sort_by">
+                  <option value="">Sort...</option>
+                  {props.sortableColumns.map((column) => (
+                    <option
+                      value={column}
+                      selected={props.sort?.column === column}
+                    >
+                      Sort by {column}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <label class="sort_by_desc small-screen-only">
+                <input
+                  type="checkbox"
+                  name="_sort_by_desc"
+                  checked={Boolean(props.sort?.desc)}
+                />{" "}
+                descending
+              </label>
+            </Fragment>
+          ) : null}
+          {props.persistedParamsForFilters.map((param) => (
+            <input type="hidden" name={param.key} value={param.value} />
+          ))}
+          <input type="submit" value="Apply" />
+        </div>
+      </form>
+      {defaultSqlForTable(props) ? (
+        <p>
+          <a
+            class="not-underlined"
+            title={defaultSqlForTable(props)}
+            href={`/${encodeURIComponent(props.databaseName)}?sql=${encodeSql(
+              defaultSqlForTable(props),
+            )}`}
+          >
+            &#x270e; <span class="underlined">View and edit SQL</span>
+          </a>
+        </p>
+      ) : null}
       <p class="export-links">
         This data as{" "}
         <a
-          href={exportUrl(
-            props.requestUrl,
-            props.databaseName,
-            props.tableName,
-            "json",
-            { _shape: null, _labels: props.exportLabelsOn ? "on" : null },
+          href={toPathOnly(
+            exportUrl(
+              props.requestUrl,
+              props.databaseName,
+              props.tableName,
+              "json",
+              { _shape: null, _labels: props.exportLabelsOn ? "on" : null },
+            ),
           )}
         >
           json
         </a>
         ,{" "}
         <a
-          href={exportUrl(
-            props.requestUrl,
-            props.databaseName,
-            props.tableName,
-            "csv",
-            { _labels: props.exportLabelsOn ? "on" : null, _size: "max" },
+          href={toPathOnly(
+            exportUrl(
+              props.requestUrl,
+              props.databaseName,
+              props.tableName,
+              "csv",
+              { _labels: props.exportLabelsOn ? "on" : null, _size: "max" },
+            ),
           )}
         >
           CSV
-        </a>
-        {" "}
+        </a>{" "}
         (<a href="#export">advanced</a>)
       </p>
-      <form class="search-form" method="get">
-        {props.persistedParamsForSearch.map((param) => (
-          <input type="hidden" name={param.key} value={param.value} />
-        ))}
-        <input type="search" name="_search" value={props.search} placeholder="Search" />
-        <button type="submit">Search</button>
-        {props.search ? (
-          <a class="clear-link" href={clearSearchUrl(props.requestUrl)}>
-            Clear
-          </a>
-        ) : null}
-      </form>
-      <form class="filter-form" method="get">
-        {props.persistedParamsForFilters.map((param) => (
-          <input type="hidden" name={param.key} value={param.value} />
-        ))}
-        <label>
-          Column
-          <select name="_filter_column">
-            {props.allColumns.map((column) => (
-              <option value={column}>{column}</option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Operator
-          <select name="_filter_op">
-            {FILTER_OPERATORS.map((op) => (
-              <option value={op.value}>{op.label}</option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Value
-          <input type="text" name="_filter_value" />
-        </label>
-        {props.filters.map((filter) =>
-          filter.values.map((value, index) => (
-            <input
-              type="hidden"
-              name={`${filter.column}__${filter.op}`}
-              value={value}
-            />
-          )),
-        )}
-        <button type="submit">Apply</button>
-      </form>
       {props.filters.length > 0 || props.rawWhere.length > 0 ? (
         <ul class="bullets">
           {props.filters.flatMap((filter) =>
@@ -729,8 +798,9 @@ function TableView(props: TableViewProps) {
           <table class="rows-and-columns">
             <thead>
               <tr>
-                {props.columns.map((column) => {
-                  const detail = columnDetailByName.get(column);
+                {displayColumns.map((column) => {
+                  const detail =
+                    column === "Link" ? undefined : columnDetailByName.get(column);
                   const columnDescription = props.metadata?.columns?.[column];
                   return (
                   <th
@@ -742,7 +812,7 @@ function TableView(props: TableViewProps) {
                     data-column-not-null={detail?.notNull ? "1" : "0"}
                     data-column-description={columnDescription ?? undefined}
                   >
-                    {props.sortableColumns.includes(column) ? (
+                    {column !== "Link" && props.sortableColumns.includes(column) ? (
                       <a
                         href={sortUrl(
                           props.requestUrl,
@@ -769,17 +839,30 @@ function TableView(props: TableViewProps) {
             <tbody>
               {props.rows.map((row) => (
                 <tr>
-                  {props.columns.map((column, index) => (
+                  {displayColumns.map((column, index) => (
                     <td
                       class={`col-${toCssClass(column)} type-${
-                        index === 0 &&
-                        (props.primaryKeys.length > 0 || column === "rowid")
+                        column === "Link"
+                          ? "pk"
+                          : index === 0 &&
+                            (props.primaryKeys.length > 0 || column === "rowid")
                           ? "pk"
                           : valueTypeClass(row[column])
                       }${index === 0 ? " row-link" : ""}`}
                     >
-                      {index === 0 &&
-                      (props.primaryKeys.length > 0 || column === "rowid") ? (
+                      {column === "Link" ? (
+                        <a
+                          href={`/${encodeURIComponent(
+                            props.databaseName,
+                          )}/${encodeURIComponent(props.tableName)}/${encodeRowId(
+                            row,
+                            linkKeys,
+                          )}`}
+                        >
+                          {linkKeys.map((key) => formatValue(row[key])).join(", ")}
+                        </a>
+                      ) : index === 0 &&
+                        (props.primaryKeys.length > 0 || column === "rowid") ? (
                         <a
                           href={`/${encodeURIComponent(
                             props.databaseName,
@@ -969,20 +1052,6 @@ function RowView(props: RowViewProps) {
       >
         <h1>{rowHeading}</h1>
       </div>
-      {props.columns.length > 0 ? (
-        <style>
-          {`@media only screen and (max-width: 576px) {
-${props.columns
-  .map(
-    (column, index) =>
-      `    .rows-and-columns td:nth-of-type(${index + 1}):before { content: "${escapeCssString(
-        column,
-      )}"; }`,
-  )
-  .join("\n")}
-}`}
-        </style>
-      ) : null}
       <div class="table-wrapper">
         <table class="rows-and-columns">
           <thead>
@@ -1404,6 +1473,50 @@ function formatFilterValue(value: string): string {
   return JSON.stringify(value);
 }
 
+function supportsSearchForColumns(
+  columns: { name: string; type: string; notNull: boolean }[],
+): boolean {
+  return columns.some((column) => isTextType(column.type));
+}
+
+function filterColumns(columns: string[]): string[] {
+  const deduped = new Set(columns);
+  if (!deduped.has("rowid")) {
+    return ["rowid", ...columns];
+  }
+  return columns;
+}
+
+function defaultSqlForTable(props: TableViewProps): string {
+  const selectColumns = props.columns.length
+    ? props.columns.join(", ")
+    : "*";
+  const orderBy = props.sort?.column
+    ? `${props.sort.column}${props.sort.desc ? " desc" : ""}`
+    : props.primaryKeys.length > 0
+      ? props.primaryKeys.join(", ")
+      : "rowid";
+  return `select ${selectColumns} from ${props.tableName} order by ${orderBy} limit 101`;
+}
+
+function encodeSql(value: string): string {
+  return encodeURIComponent(value).replace(/%20/g, "+");
+}
+
+function toPathOnly(url: string): string {
+  const parsed = new URL(url);
+  return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+}
+
+function isTextType(type: string): boolean {
+  const normalized = type.toLowerCase();
+  return (
+    normalized.includes("char") ||
+    normalized.includes("text") ||
+    normalized.includes("clob")
+  );
+}
+
 function formatRowHeading(input: {
   tableName: string;
   primaryKeys: string[];
@@ -1423,6 +1536,16 @@ function formatRowHeadingValue(value: unknown): string {
     return "null";
   }
   return String(raw);
+}
+
+function responsiveTableStyle(columns: string[]): string {
+  const lines = columns.map(
+    (column, index) =>
+      `    .rows-and-columns td:nth-of-type(${index + 1}):before { content: "${escapeCssString(
+        column,
+      )}"; }`,
+  );
+  return `@media only screen and (max-width: 576px) {\n${lines.join("\n")}\n}`;
 }
 
 function escapeCssString(value: string): string {
@@ -1657,7 +1780,7 @@ function MetadataDescription(props: {
 }) {
   const metadata = props.metadata;
   if (!metadata) {
-    return <p class="metadata-description">TypeScript-first Datasette clone (early preview).</p>;
+    return null;
   }
   if (metadata.description_html) {
     return (
@@ -1838,9 +1961,8 @@ const FILTER_OPERATORS = [
   { value: "exact", label: "=" },
   { value: "not", label: "!=" },
   { value: "contains", label: "contains" },
-  { value: "notcontains", label: "does not contain" },
-  { value: "startswith", label: "starts with" },
   { value: "endswith", label: "ends with" },
+  { value: "startswith", label: "starts with" },
   { value: "gt", label: ">" },
   { value: "gte", label: "≥" },
   { value: "lt", label: "<" },
@@ -1850,10 +1972,13 @@ const FILTER_OPERATORS = [
   { value: "glob", label: "glob" },
   { value: "in", label: "in" },
   { value: "notin", label: "not in" },
-  { value: "isnull", label: "is null" },
-  { value: "notnull", label: "is not null" },
-  { value: "isblank", label: "is blank" },
-  { value: "notblank", label: "is not blank" },
+  { value: "arraycontains", label: "array contains" },
+  { value: "arraynotcontains", label: "array does not contain" },
+  { value: "date", label: "date" },
+  { value: "isnull__1", label: "is null" },
+  { value: "notnull__1", label: "is not null" },
+  { value: "isblank__1", label: "is blank" },
+  { value: "notblank__1", label: "is not blank" },
 ];
 
 function removeFilterUrl(
@@ -1996,12 +2121,20 @@ function escapeIdentifier(name: string): string {
 }
 
 function formatOperator(op: string): string {
-  const match = FILTER_OPERATORS.find((item) => item.value === op);
+  const match =
+    FILTER_OPERATORS.find((item) => item.value === op) ??
+    FILTER_OPERATORS.find((item) => item.value === `${op}__1`);
   return match ? match.label : op;
 }
 
 function isNoArgOperator(op: string): boolean {
-  return op === "isnull" || op === "notnull" || op === "isblank" || op === "notblank";
+  const normalized = op.endsWith("__1") ? op.slice(0, -3) : op;
+  return (
+    normalized === "isnull" ||
+    normalized === "notnull" ||
+    normalized === "isblank" ||
+    normalized === "notblank"
+  );
 }
 
 function clearSearchUrl(requestUrl: string): string {

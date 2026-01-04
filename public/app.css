@@ -163,22 +163,28 @@ h6,
 }
 
 .page-header {
+  display: flex;
+  align-items: center;
   padding-left: 10px;
   border-left: 10px solid #666;
   margin-bottom: 0.75rem;
   margin-top: 1rem;
 }
 .page-header h1 {
+    display: inline;
     margin: 0;
     font-size: 2rem;
     padding-right: 0.2em;
 }
-
-.page-action-menu details > summary {
+.page-header details {
+    display: inline-flex;
+}
+.page-header details > summary {
     list-style: none;
+    display: inline-flex;
     cursor: pointer;
 }
-.page-action-menu details > summary::-webkit-details-marker {
+.page-header details > summary::-webkit-details-marker {
     display: none;
 }
 
@@ -222,6 +228,12 @@ button.button-as-link:focus {
 	color: #67C98D;
 }
 
+a img {
+  display: block;
+  max-width: 100%;
+  border: 0;
+}
+
 code,
 pre {
   font-family: monospace;
@@ -259,28 +271,24 @@ a.not-underlined {
 
 /* Page Furniture ========================================================= */
 /* Header */
-header.hd,
-footer.ft {
+header,
+footer {
     padding: 0.6rem 1rem 0.5rem 1rem;
     background-color: #276890;
-    background: linear-gradient(180deg, rgba(96,144,173,1) 0%, rgba(39,104,144,1) 50%);
     color: rgba(255,255,244,0.9);
     overflow: hidden;
     box-sizing: border-box;
     min-height: 2.6rem;
 }
-footer.ft {
-    margin-top: 1rem;
-}
-header.hd p,
-footer.ft p {
+header p,
+footer p {
     margin: 0;
     padding: 0;
 }
-header.hd .crumbs {
+header .crumbs {
     float: left;
 }
-header.hd .actor {
+header .actor {
     float: right;
     text-align: right;
     padding-left: 1rem;
@@ -289,32 +297,32 @@ header.hd .actor {
     top: -3px;
 }
 
-footer.ft a:link,
-footer.ft a:visited,
-footer.ft a:hover,
-footer.ft a:focus,
-footer.ft a:active,
-footer.ft button.button-as-link {
+footer a:link,
+footer a:visited,
+footer a:hover,
+footer a:focus,
+footer a:active,
+footer button.button-as-link {
     color: rgba(255,255,244,0.8);
 }
-header.hd a:link,
-header.hd a:visited,
-header.hd a:hover,
-header.hd a:focus,
-header.hd a:active,
-header.hd button.button-as-link {
+header a:link,
+header a:visited,
+header a:hover,
+header a:focus,
+header a:active,
+header button.button-as-link {
     color: rgba(255,255,244,0.8);
     text-decoration: none;
 }
 
-footer.ft a:hover,
-footer.ft a:focus,
-footer.ft a:active,
-footer.ft .button-as-link:hover,
-footer.ft .button-as-link:focus,
-header.hd a:hover,
-header.hd a:focus,
-header.hd a:active,
+footer a:hover,
+footer a:focus,
+footer a:active,
+footer.button-as-link:hover,
+footer.button-as-link:focus,
+header a:hover,
+header a:focus,
+header a:active,
 button.button-as-link:hover,
 button.button-as-link:focus {
 	color: rgba(255,255,244,1);
@@ -324,6 +332,11 @@ button.button-as-link:focus {
 /* Body */
 section.content {
     margin: 0 1rem;
+}
+
+/* Footer */
+footer {
+	  margin-top: 1rem;
 }
 
 /* Navigation menu */
@@ -339,59 +352,25 @@ details.nav-menu > summary::-webkit-details-marker {
 }
 details .nav-menu-inner {
     position: absolute;
-    top: 2.6rem;
+    top: 2rem;
     right: 10px;
     width: 180px;
     background-color: #276890;
+    padding: 1rem;
     z-index: 1000;
-    padding: 0;
-}
-.nav-menu-inner li,
-form.nav-menu-logout {
-    padding: 0.3rem 0.5rem;
-    border-top: 1px solid #ffffff69;
 }
 .nav-menu-inner a {
     display: block;
 }
 
 /* Table/database actions menu */
-.page-action-menu {
+.page-header {
     position: relative;
-    margin-bottom: 0.5em;
-}
-.actions-menu-links {
-    display: inline;
 }
 .actions-menu-links .dropdown-menu {
     position: absolute;
     top: calc(100% + 10px);
-    left: 0;
-    z-index: 10000;
-}
-.page-action-menu .icon-text {
-    display: inline-flex;
-    align-items: center;
-    border-radius: .25rem;
-    padding: 5px 12px 3px 7px;
-    color: #fff;
-    font-weight: 400;
-    font-size: 0.8em;
-    background: linear-gradient(180deg, #007bff 0%, #4E79C7 100%);
-    border-color: #007bff;
-}
-.page-action-menu .icon-text span {
-    /* Nudge text up a bit */
-    position: relative;
-    top: -2px;
-}
-.page-action-menu .icon-text:hover {
-    cursor: pointer;
-}
-.page-action-menu .icon {
-    width: 18px;
-    height: 18px;
-    margin-right: 4px;
+    left: -10px;
 }
 
 /* Components ============================================================== */
@@ -444,29 +423,35 @@ h2 em {
 .table-wrapper {
     overflow-x: auto;
 }
-table.rows-and-columns {
+table {
     border-collapse: collapse;
 }
-table.rows-and-columns td {
+td {
     border-top: 1px solid #aaa;
     border-right: 1px solid #eee;
     padding: 4px;
     vertical-align: top;
     white-space: pre-wrap;
 }
-table.rows-and-columns td.type-pk {
+td.type-pk {
     font-weight: bold;
 }
-table.rows-and-columns td em {
+td em {
     font-style: normal;
     font-size: 0.8em;
     color: #aaa;
 }
-table.rows-and-columns th {
+th {
     padding-right: 1em;
 }
-table.rows-and-columns a:link {
+table a:link {
     text-decoration: none;
+}
+.rows-and-columns td:before {
+    display: block;
+    color: black;
+    margin-left: -10%;
+    font-size: 0.8em;
 }
 .rows-and-columns td ol,
 .rows-and-columns td ul {
@@ -485,7 +470,9 @@ a.blob-download {
     margin-bottom: 0;
 }
 
+
 /* Forms =================================================================== */
+
 
 form.sql textarea {
     border: 1px solid #ccc;
@@ -495,30 +482,27 @@ form.sql textarea {
     font-family: monospace;
     font-size: 1.3em;
 }
-form.sql label {
+form label {
+    font-weight: bold;
+    display: inline-block;
     width: 15%;
+}
+.advanced-export form label {
+    width: auto;
 }
 .advanced-export input[type=submit] {
     font-size: 0.6em;
     margin-left: 1em;
 }
 label.sort_by_desc {
+    width: auto;
     padding-right: 1em;
 }
 pre#sql-query {
     margin-bottom: 1em;
 }
-
-.core label,
-label.core {
-    font-weight: bold;
-    display: inline-block;
-}
-
-.core input[type=text],
-input.core[type=text],
-.core input[type=search],
-input.core[type=search] {
+form input[type=text],
+form input[type=search] {
     border: 1px solid #ccc;
     border-radius: 3px;
     width: 60%;
@@ -527,27 +511,19 @@ input.core[type=search] {
     font-size: 1em;
     font-family: Helvetica, sans-serif;
 }
-.core input[type=search],
-input.core[type=search] {
-    /* Stop Webkit from styling search boxes in an inconsistent way */
-    /* https://css-tricks.com/webkit-html5-search-inputs/ comments */
+/* Stop Webkit from styling search boxes in an inconsistent way */
+/* https://css-tricks.com/webkit-html5-search-inputs/ comments */
+input[type=search] {
     -webkit-appearance: textfield;
 }
-.core input[type="search"]::-webkit-search-decoration,
-input.core[type="search"]::-webkit-search-decoration,
-.core input[type="search"]::-webkit-search-cancel-button,
-input.core[type="search"]::-webkit-search-cancel-button,
-.core input[type="search"]::-webkit-search-results-button,
-input.core[type="search"]::-webkit-search-results-button,
-.core input[type="search"]::-webkit-search-results-decoration,
-input.core[type="search"]::-webkit-search-results-decoration {
+input[type="search"]::-webkit-search-decoration,
+input[type="search"]::-webkit-search-cancel-button,
+input[type="search"]::-webkit-search-results-button,
+input[type="search"]::-webkit-search-results-decoration {
     display: none;
 }
 
-.core input[type=submit],
-.core button[type=button],
-input.core[type=submit],
-button.core[type=button] {
+form input[type=submit], form button[type=button] {
     font-weight: 400;
     cursor: pointer;
     text-align: center;
@@ -560,16 +536,14 @@ button.core[type=button] {
     border-radius: .25rem;
 }
 
-.core input[type=submit],
-input.core[type=submit] {
+form input[type=submit] {
     color: #fff;
-    background: linear-gradient(180deg, #007bff 0%, #4E79C7 100%);
+    background-color: #007bff;
     border-color: #007bff;
     -webkit-appearance: button;
 }
 
-.core button[type=button],
-button.core[type=button] {
+form button[type=button] {
     color: #007bff;
     background-color: #fff;
     border-color: #007bff;
@@ -759,7 +733,7 @@ p.zero-results {
         left: -9999px;
     }
 
-    table.rows-and-columns tr {
+    .rows-and-columns tr {
         border: 1px solid #ccc;
         margin-bottom: 1em;
         border-radius: 10px;
@@ -767,7 +741,7 @@ p.zero-results {
         padding: 0.2rem;
     }
 
-    table.rows-and-columns td {
+    .rows-and-columns td {
         /* Behave  like a "row" */
         border: none;
         border-bottom: 1px solid #eee;
@@ -775,7 +749,7 @@ p.zero-results {
         padding-left: 10%;
     }
 
-    table.rows-and-columns td:before {
+    .rows-and-columns td:before {
         display: block;
         color: black;
         margin-left: -10%;
@@ -846,13 +820,6 @@ svg.dropdown-menu-icon {
 }
 .dropdown-menu a:hover {
     background-color: #eee;
-}
-.dropdown-menu .dropdown-description {
-    margin: 0;
-    color: #666;
-    font-size: 0.8em;
-    max-width: 80vw;
-    white-space: normal;
 }
 .dropdown-menu .hook {
     display: block;

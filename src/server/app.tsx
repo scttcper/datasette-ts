@@ -37,6 +37,12 @@ export function createApp(
               href={new URL(c.get("alternateJson"), c.req.url).toString()}
             />
           ) : null}
+          {c.get("allowFacet") ? (
+            <script>DATASETTE_ALLOW_FACET = true;</script>
+          ) : null}
+          {c.get("headStyle") ? (
+            <style>{c.get("headStyle")}</style>
+          ) : null}
         </head>
         <body class={c.get("bodyClass") ?? ""}>
           {children}

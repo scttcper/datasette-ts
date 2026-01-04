@@ -69,5 +69,9 @@ export function sortableColumnsForTable(options: {
   if (Array.isArray(sortableColumns)) {
     return sortableColumns;
   }
-  return table.columns.map((col) => col.name);
+  const columns = table.columns.map((col) => col.name);
+  if (table.primaryKeys.length === 0 && !columns.includes("rowid")) {
+    return ["rowid", ...columns];
+  }
+  return columns;
 }

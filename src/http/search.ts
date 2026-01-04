@@ -102,7 +102,8 @@ function splitFilterKey(key: string): { column: string; op: FilterOp } {
 }
 
 function normalizeOp(op: string): FilterOp {
-  switch (op) {
+  const normalized = op.endsWith("__1") ? op.slice(0, -3) : op;
+  switch (normalized) {
     case "exact":
     case "not":
     case "contains":
@@ -125,17 +126,18 @@ function normalizeOp(op: string): FilterOp {
     case "notnull":
     case "isblank":
     case "notblank":
-      return op;
+      return normalized;
     default:
       return "exact";
   }
 }
 
 function isNoArgOp(op: string): boolean {
+  const normalized = op.endsWith("__1") ? op.slice(0, -3) : op;
   return (
-    op === "isnull" ||
-    op === "notnull" ||
-    op === "isblank" ||
-    op === "notblank"
+    normalized === "isnull" ||
+    normalized === "notnull" ||
+    normalized === "isblank" ||
+    normalized === "notblank"
   );
 }
