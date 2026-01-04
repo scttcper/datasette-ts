@@ -1,8 +1,8 @@
-import { stat } from "node:fs/promises";
+import { stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { DatabaseRegistry } from "./core/registry.js";
-import { loadInspectData } from "./core/inspect.js";
+import { inspectDatabases, loadInspectData } from "./core/inspect.js";
 import { loadMetadata } from "./core/metadata.js";
 import { AuthManager } from "./core/auth.js";
 import { startServer } from "./server/index.js";
@@ -19,7 +19,13 @@ type CliOptions = {
   mutable?: boolean;
 };
 
-const options = await parseArgs(process.argv.slice(2));
+const argv = process.argv.slice(2);
+if (argv[0] === "inspect") {
+  await runInspect(argv.slice(1));
+  process.exit(0);
+}
+
+const options = await parseArgs(argv);
 const registry = new DatabaseRegistry(
   options.databases,
   options.metadata ?? null,
@@ -64,35 +70,40 @@ async function parseArgs(args: string[]): Promise<CliOptions> {
     if (!arg) {
       continue;
     }
-    if (arg === "--port") {
-      const value = args[index + 1];
-      if (value) {
-        port = Number(value);
-        index += 1;
+    const parsedArg = parseNamedArg(arg, args[index + 1]);
+    if (parsedArg?.key === "port") {
+      if (parsedArg.value) {
+        port = Number(parsedArg.value);
+        if (!arg.includes("=")) {
+          index += 1;
+        }
       }
       continue;
     }
-    if (arg === "--host") {
-      const value = args[index + 1];
-      if (value) {
-        hostname = value;
-        index += 1;
+    if (parsedArg?.key === "host") {
+      if (parsedArg.value) {
+        hostname = parsedArg.value;
+        if (!arg.includes("=")) {
+          index += 1;
+        }
       }
       continue;
     }
-    if (arg === "--metadata") {
-      const value = args[index + 1];
-      if (value) {
-        metadataFile = value;
-        index += 1;
+    if (parsedArg?.key === "metadata") {
+      if (parsedArg.value) {
+        metadataFile = parsedArg.value;
+        if (!arg.includes("=")) {
+          index += 1;
+        }
       }
       continue;
     }
-    if (arg === "--inspect-file") {
-      const value = args[index + 1];
-      if (value) {
-        inspectFile = value;
-        index += 1;
+    if (parsedArg?.key === "inspect-file") {
+      if (parsedArg.value) {
+        inspectFile = parsedArg.value;
+        if (!arg.includes("=")) {
+          index += 1;
+        }
       }
       continue;
     }
@@ -100,7 +111,7 @@ async function parseArgs(args: string[]): Promise<CliOptions> {
       root = true;
       continue;
     }
-    if (arg === "--immutable") {
+    if (arg === "--immutable" || arg === "-i") {
       mutable = false;
       continue;
     }
@@ -152,4 +163,52 @@ function deriveName(path: string): string {
   const last = parts[parts.length - 1] ?? path;
   const name = last.replace(/\.[^/.]+$/, "");
   return name === "" ? "db" : name;
+}
+
+async function runInspect(args: string[]): Promise<void> {
+  const databasePaths: string[] = [];
+  let inspectFile: string | undefined;
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (!arg) {
+      continue;
+    }
+    const parsedArg = parseNamedArg(arg, args[index + 1]);
+    if (parsedArg?.key === "inspect-file") {
+      if (parsedArg.value) {
+        inspectFile = parsedArg.value;
+        if (!arg.includes("=")) {
+          index += 1;
+        }
+      }
+      continue;
+    }
+    databasePaths.push(arg);
+  }
+
+  if (databasePaths.length === 0) {
+    databasePaths.push(DEFAULT_DB);
+  }
+
+  const data = await inspectDatabases(databasePaths);
+  const json = JSON.stringify(data, null, 2);
+  if (inspectFile) {
+    await writeFile(inspectFile, json, "utf8");
+    return;
+  }
+  process.stdout.write(`${json}\n`);
+}
+
+function parseNamedArg(
+  arg: string,
+  nextValue?: string,
+): { key: string; value: string | undefined } | null {
+  if (!arg.startsWith("--")) {
+    return null;
+  }
+  const [key, value] = arg.slice(2).split("=");
+  if (value !== undefined) {
+    return { key, value };
+  }
+  return { key, value: nextValue };
 }
