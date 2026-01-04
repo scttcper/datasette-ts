@@ -270,6 +270,11 @@ table.rows-and-columns th {
 table.rows-and-columns td.type-pk {
   font-weight: bold;
 }
+table.rows-and-columns td em {
+  font-style: normal;
+  font-size: 0.8em;
+  color: #aaa;
+}
 svg.dropdown-menu-icon {
   display: inline-block;
   position: relative;

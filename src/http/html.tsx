@@ -4,6 +4,8 @@ import type { Context } from "hono";
 import type { StatusCode } from "hono/utils/http-status";
 
 import { fetchRow, fetchTableCount, fetchTablePage } from "../core/table.js";
+import type { DatabaseSchema } from "../db/introspection.js";
+import type { SqliteClient } from "../db/sqlite/types.js";
 import type { DatabaseRegistry } from "../core/registry.js";
 import type { DatabaseMetadata, Metadata, TableMetadata } from "../core/metadata.js";
 import { computeFacetResults } from "../core/facets.js";
@@ -11,6 +13,7 @@ import { executeSelectQuery } from "../core/query.js";
 import { resolveSelectedColumns } from "../core/columns.js";
 import { resolveSort, sortableColumnsForTable } from "../core/sort.js";
 import type { AuthManager } from "../core/auth.js";
+import { getIncomingForeignKeys } from "../core/foreign-keys.js";
 import { applyLabelExpansion, resolveLabelExpansion } from "../core/labels.js";
 import {
   parseFiltersFromSearchParams,
@@ -174,6 +177,13 @@ export async function handleHtmlRequest(
       if (!row) {
         return renderPage(c, <ErrorMessage message="Row not found." />, 404);
       }
+      const foreignKeyTables = await fetchIncomingForeignKeyTables(
+        client,
+        schema,
+        databaseName,
+        tableName,
+        row,
+      );
       return renderPage(
         c,
         <RowView
@@ -181,6 +191,7 @@ export async function handleHtmlRequest(
           tableName={tableName}
           row={row}
           metadata={registry.getTableMetadata(databaseName, tableName)}
+          foreignKeyTables={foreignKeyTables}
         />,
       );
     }
@@ -348,6 +359,7 @@ export async function handleHtmlRequest(
         exportLabelsChecked={labelsOn && labelConfig.expandableColumns.length > 0}
         expandableColumns={labelConfig.expandableColumns}
         expandedColumns={labelConfig.expandedColumns}
+        labelSpecs={labelConfig.specs}
         search={search.search ?? ""}
         rawWhere={rawWhere}
         sort={sort}
@@ -466,12 +478,19 @@ type TableViewProps = {
   exportLabelsChecked: boolean;
   expandableColumns: string[];
   expandedColumns: string[];
+  labelSpecs: ReturnType<typeof resolveLabelExpansion>["specs"];
   search: string;
   rawWhere: string[];
   sort: ReturnType<typeof resolveSort>;
 };
 
 function TableView(props: TableViewProps) {
+  const labelSpecByColumn = new Map(
+    props.labelSpecs.map((spec) => [spec.column, spec]),
+  );
+  const columnDetailByName = new Map(
+    props.columnDetails.map((detail) => [detail.name, detail]),
+  );
   return (
     <PageShell
       crumbs={[
@@ -600,19 +619,17 @@ function TableView(props: TableViewProps) {
             <thead>
               <tr>
                 {props.columns.map((column) => {
-                  const detail = props.columnDetails.find(
-                    (item) => item.name === column,
-                  );
+                  const detail = columnDetailByName.get(column);
+                  const columnDescription = props.metadata?.columns?.[column];
                   return (
                   <th
                     class={`col-${toCssClass(column)}`}
+                    scope="col"
                     data-column={column}
                     data-is-pk={props.primaryKeys.includes(column) ? "1" : "0"}
                     data-column-type={detail?.type?.toLowerCase() ?? ""}
                     data-column-not-null={detail?.notNull ? "1" : "0"}
-                    data-column-description={
-                      props.metadata?.columns?.[column] ?? ""
-                    }
+                    data-column-description={columnDescription ?? undefined}
                   >
                     {props.sortableColumns.includes(column) ? (
                       <a
@@ -642,7 +659,14 @@ function TableView(props: TableViewProps) {
               {props.rows.map((row) => (
                 <tr>
                   {props.columns.map((column, index) => (
-                    <td class={`col-${toCssClass(column)}${index === 0 ? " row-link" : ""}`}>
+                    <td
+                      class={`col-${toCssClass(column)} type-${
+                        index === 0 &&
+                        (props.primaryKeys.length > 0 || column === "rowid")
+                          ? "pk"
+                          : valueTypeClass(row[column])
+                      }${index === 0 ? " row-link" : ""}`}
+                    >
                       {index === 0 &&
                       (props.primaryKeys.length > 0 || column === "rowid") ? (
                         <a
@@ -658,7 +682,12 @@ function TableView(props: TableViewProps) {
                           {formatValue(row[column])}
                         </a>
                       ) : (
-                        formatValue(row[column])
+                        renderForeignKeyValue({
+                          databaseName: props.databaseName,
+                          column,
+                          labelSpecByColumn,
+                          value: row[column],
+                        })
                       )}
                     </td>
                   ))}
@@ -781,6 +810,13 @@ type RowViewProps = {
   tableName: string;
   row: Record<string, unknown>;
   metadata: TableMetadata | null;
+  foreignKeyTables: {
+    otherTable: string;
+    column: string;
+    otherColumn: string;
+    count: number;
+    link: string;
+  }[];
 };
 
 function RowView(props: RowViewProps) {
@@ -813,6 +849,21 @@ function RowView(props: RowViewProps) {
           </tbody>
         </table>
       </div>
+      {props.foreignKeyTables.length > 0 ? (
+        <section>
+          <h2>Links from other tables</h2>
+          <ul>
+            {props.foreignKeyTables.map((entry) => (
+              <li>
+                <a href={entry.link}>
+                  {formatCount(entry.count)} row{entry.count === 1 ? "" : "s"}
+                </a>{" "}
+                from {entry.otherColumn} in {entry.otherTable}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
     </PageShell>
   );
 }
@@ -891,7 +942,16 @@ async function renderCannedQuery(
               <thead>
                 <tr>
                   {result.columns.map((column) => (
-                    <th>{column}</th>
+                    <th
+                      class={`col-${toCssClass(column)}`}
+                      scope="col"
+                      data-column={column}
+                      data-is-pk="0"
+                      data-column-type=""
+                      data-column-not-null="0"
+                    >
+                      {column}
+                    </th>
                   ))}
                 </tr>
               </thead>
@@ -899,7 +959,13 @@ async function renderCannedQuery(
                 {result.rows.map((row) => (
                   <tr>
                     {result.columns.map((column) => (
-                      <td>{formatValue(row[column])}</td>
+                      <td
+                        class={`col-${toCssClass(column)} type-${valueTypeClass(
+                          row[column],
+                        )}`}
+                      >
+                        {formatValue(row[column])}
+                      </td>
                     ))}
                   </tr>
                 ))}
@@ -981,7 +1047,16 @@ async function renderQueryEditor(
               <thead>
                 <tr>
                   {result.columns.map((column) => (
-                    <th>{column}</th>
+                    <th
+                      class={`col-${toCssClass(column)}`}
+                      scope="col"
+                      data-column={column}
+                      data-is-pk="0"
+                      data-column-type=""
+                      data-column-not-null="0"
+                    >
+                      {column}
+                    </th>
                   ))}
                 </tr>
               </thead>
@@ -989,7 +1064,13 @@ async function renderQueryEditor(
                 {result.rows.map((row) => (
                   <tr>
                     {result.columns.map((column) => (
-                      <td>{formatValue(row[column])}</td>
+                      <td
+                        class={`col-${toCssClass(column)} type-${valueTypeClass(
+                          row[column],
+                        )}`}
+                      >
+                        {formatValue(row[column])}
+                      </td>
                     ))}
                   </tr>
                 ))}
@@ -1023,6 +1104,134 @@ function formatValue(value: unknown): string {
     return JSON.stringify(value);
   }
   return String(value);
+}
+
+function valueTypeClass(value: unknown): string {
+  const raw = isExpandedLabel(value) ? value.value : value;
+  if (raw == null) {
+    return "none";
+  }
+  if (typeof raw === "number") {
+    return Number.isInteger(raw) ? "int" : "float";
+  }
+  if (typeof raw === "string") {
+    return "str";
+  }
+  if (typeof raw === "boolean") {
+    return "bool";
+  }
+  if (Array.isArray(raw)) {
+    return "array";
+  }
+  return "json";
+}
+
+async function fetchIncomingForeignKeyTables(
+  client: SqliteClient,
+  schema: DatabaseSchema,
+  databaseName: string,
+  tableName: string,
+  row: Record<string, unknown>,
+): Promise<
+  Array<{
+    otherTable: string;
+    column: string;
+    otherColumn: string;
+    count: number;
+    link: string;
+  }>
+> {
+  const table = schema.tables[tableName];
+  if (!table) {
+    return [];
+  }
+  const primaryKeys =
+    table.primaryKeys.length > 0 ? table.primaryKeys : ["rowid"];
+  if (primaryKeys.length !== 1) {
+    return [];
+  }
+  const pkValue = row[primaryKeys[0]];
+  if (pkValue == null) {
+    return [];
+  }
+  const incoming = getIncomingForeignKeys(schema, tableName);
+  if (incoming.length === 0) {
+    return [];
+  }
+  const selectSql = incoming
+    .map(
+      (fk) =>
+        `(select count(*) from ${escapeIdentifier(
+          fk.otherTable,
+        )} where ${escapeIdentifier(fk.otherColumn)} = ?)`,
+    )
+    .join(", ");
+  try {
+    const { rows, columns } = await client.execute(
+      `select ${selectSql}`,
+      incoming.map(() => pkValue),
+    );
+    const rowValues = rows[0]
+      ? columns.map((column) => rows[0][column])
+      : [];
+    return incoming.map((fk, index) => {
+      const countValue = Number(rowValues[index] ?? 0);
+      const key = fk.otherColumn.startsWith("_")
+        ? `${fk.otherColumn}__exact`
+        : fk.otherColumn;
+      const link = `/${encodeURIComponent(
+        databaseName,
+      )}/${encodeURIComponent(fk.otherTable)}?${encodeURIComponent(
+        key,
+      )}=${encodeURIComponent(String(pkValue))}`;
+      return {
+        ...fk,
+        count: Number.isNaN(countValue) ? 0 : countValue,
+        link,
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+
+function renderForeignKeyValue(props: {
+  databaseName: string;
+  column: string;
+  labelSpecByColumn: Map<
+    string,
+    ReturnType<typeof resolveLabelExpansion>["specs"][number]
+  >;
+  value: unknown;
+}): string | JSX.Element {
+  const spec = props.labelSpecByColumn.get(props.column);
+  if (!spec) {
+    return formatValue(props.value);
+  }
+  if (props.value == null) {
+    return formatValue(props.value);
+  }
+  const rawValue = isExpandedLabel(props.value)
+    ? props.value.value
+    : props.value;
+  if (rawValue == null) {
+    return formatValue(props.value);
+  }
+  const href = `/${encodeURIComponent(
+    props.databaseName,
+  )}/${encodeURIComponent(spec.otherTable)}/${encodeURIComponent(
+    String(rawValue),
+  )}`;
+  if (isExpandedLabel(props.value)) {
+    return (
+      <span>
+        <a href={href}>{String(props.value.label)}</a>
+        {"\u00A0"}
+        <em>{String(props.value.value)}</em>
+      </span>
+    );
+  }
+  return <a href={href}>{formatValue(props.value)}</a>;
 }
 
 function MetadataDescription(props: {
@@ -1358,6 +1567,11 @@ function toCssClass(value: string): string {
 
 function formatCount(value: number): string {
   return new Intl.NumberFormat().format(value);
+}
+
+function escapeIdentifier(name: string): string {
+  const escaped = name.replace(/"/g, '""');
+  return `"${escaped}"`;
 }
 
 function formatOperator(op: string): string {

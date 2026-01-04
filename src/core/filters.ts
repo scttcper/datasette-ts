@@ -68,7 +68,7 @@ export function buildWhereClause(
   }
 
   return {
-    sql: `where ${clauses.join(" and ")}`,
+    sql: clauses.join(" and "),
     params,
   };
 }
