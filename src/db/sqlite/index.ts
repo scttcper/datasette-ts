@@ -15,7 +15,8 @@ export async function openSqlite(
   const isBun = typeof (globalThis as BunGlobal).Bun !== "undefined";
 
   if (isBun) {
-    const mod = await import("./bun.js");
+    const bunModule = "./bun.js";
+    const mod = await import(bunModule);
     return mod.openBunSqlite(options);
   }
 

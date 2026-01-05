@@ -6,7 +6,9 @@ export type SqliteResult = {
 };
 
 export type SqliteOpenOptions = {
-  filename: string;
+  filename?: string;
+  url?: string;
+  authToken?: string;
   readOnly?: boolean;
   immutable?: boolean;
   d1?: D1Database;

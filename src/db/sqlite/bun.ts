@@ -9,6 +9,9 @@ type BunStatement = {
 };
 
 export function openBunSqlite(options: SqliteOpenOptions): SqliteClient {
+  if (!options.filename) {
+    throw new Error("Missing sqlite filename.");
+  }
   const db = new Database(options.filename, {
     readonly: options.readOnly ?? true,
   });

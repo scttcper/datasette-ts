@@ -5,10 +5,12 @@ import { fileURLToPath } from "node:url";
 import alchemy from "alchemy";
 import { Assets, D1Database, Worker } from "alchemy/cloudflare";
 import type { Bindings } from "alchemy/cloudflare";
+
 import {
   dumpSqliteForD1,
   loadInspectDataFromFile,
   loadSchemaFromFile,
+  // @ts-expect-error missing types
 } from "../../scripts/cloudflare-deploy-helpers.mjs";
 
 type DeployOptions = {
@@ -55,10 +57,11 @@ export async function runCloudflareDeploy(args: string[]): Promise<void> {
     ? await loadInspectDataFromFile(options.dbFile, options.dbName)
     : null;
 
-  const db = await D1Database(options.d1Name, {
+  const db = await D1Database(`d1-${options.d1Name}`, {
     name: options.d1Name,
     importFiles: [importFile],
-    profile: options.profile,
+    profile: options.profile!,
+    adopt: true,
   });
 
   const staticAssets = await Assets({
@@ -75,14 +78,15 @@ export async function runCloudflareDeploy(args: string[]): Promise<void> {
     bindings.DATASETTE_INSPECT_DATA = JSON.stringify(inspectData);
   }
 
-  const worker = await Worker(options.workerName, {
+  const worker = await Worker(`worker-${options.workerName}`, {
     entrypoint: workerEntrypoint,
     compatibilityFlags: ["nodejs_compat"],
     bundle: {
       external: ["bun:sqlite"],
     },
     bindings,
-    profile: options.profile,
+    profile: options.profile!,
+    adopt: true,
   });
 
   console.log(`Worker deployed at: ${worker.url}`);

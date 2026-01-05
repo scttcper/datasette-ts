@@ -3,7 +3,8 @@ import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { mkdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
-import Database from "better-sqlite3";
+import { pathToFileURL } from "node:url";
+import { createClient } from "@libsql/client";
 
 export async function dumpSqliteForD1(options) {
   const baseName =
@@ -21,9 +22,9 @@ export async function dumpSqliteForD1(options) {
 }
 
 export async function loadSchemaFromFile(dbFile) {
-  const db = new Database(dbFile, { readonly: true, fileMustExist: true });
+  const db = createReadonlyClient(dbFile);
   try {
-    return introspectDatabase(db);
+    return await introspectDatabase(db);
   } finally {
     db.close();
   }
@@ -43,10 +44,11 @@ export async function loadInspectDataFromFile(dbFile, databaseName) {
   };
 }
 
-function introspectDatabase(db) {
-  const rows = db
-    .prepare("select name, type, sql from sqlite_master where type in ('table', 'view') order by name")
-    .all();
+async function introspectDatabase(db) {
+  const rows = await executeRows(
+    db,
+    "select name, type, sql from sqlite_master where type in ('table', 'view') order by name",
+  );
   const tables = {};
 
   for (const row of rows) {
@@ -58,8 +60,8 @@ function introspectDatabase(db) {
     const sql = asNullableString(row.sql);
     const virtual = type === "table" && isVirtualTable(sql);
     const infoType = type === "view" ? "view" : virtual ? "virtual" : "table";
-    const columns = tableColumns(db, name);
-    const foreignKeys = tableForeignKeys(db, name);
+    const columns = await tableColumns(db, name);
+    const foreignKeys = await tableForeignKeys(db, name);
     const primaryKeys = columns
       .filter((column) => column.primaryKey)
       .sort((a, b) => a.primaryKeyIndex - b.primaryKeyIndex)
@@ -80,8 +82,8 @@ function introspectDatabase(db) {
   return { tables };
 }
 
-function tableColumns(db, tableName) {
-  const rows = db.prepare(`pragma table_info(${escapeIdentifier(tableName)})`).all();
+async function tableColumns(db, tableName) {
+  const rows = await executeRows(db, `pragma table_info(${escapeIdentifier(tableName)})`);
   return rows.map((row) => ({
     name: asString(row.name),
     type: asString(row.type),
@@ -92,8 +94,8 @@ function tableColumns(db, tableName) {
   }));
 }
 
-function tableForeignKeys(db, tableName) {
-  const rows = db.prepare(`pragma foreign_key_list(${escapeIdentifier(tableName)})`).all();
+async function tableForeignKeys(db, tableName) {
+  const rows = await executeRows(db, `pragma foreign_key_list(${escapeIdentifier(tableName)})`);
   return rows.map((row) => ({
     table: asString(row.table),
     from: asString(row.from),
@@ -211,18 +213,18 @@ async function hashFile(filePath) {
 }
 
 async function countTables(dbFile) {
-  const db = new Database(dbFile, { readonly: true, fileMustExist: true });
+  const db = createReadonlyClient(dbFile);
   try {
-    const rows = db
-      .prepare("select name from sqlite_master where type = 'table'")
-      .all();
+    const rows = await executeRows(db, "select name from sqlite_master where type = 'table'");
     const tables = {};
     for (const row of rows) {
       const tableName = asString(row.name);
       try {
-        const countRow = db
-          .prepare(`select count(*) as count from ${escapeIdentifier(tableName)}`)
-          .get();
+        const countRows = await executeRows(
+          db,
+          `select count(*) as count from ${escapeIdentifier(tableName)}`,
+        );
+        const countRow = countRows[0];
         const countValue = countRow?.count;
         const count = typeof countValue === "number" ? countValue : Number(countValue ?? 0);
         tables[tableName] = { count: Number.isNaN(count) ? 0 : count };
@@ -234,4 +236,54 @@ async function countTables(dbFile) {
   } finally {
     db.close();
   }
+}
+
+function createReadonlyClient(dbFile) {
+  const fileUrl = pathToFileURL(dbFile);
+  return createClient({ url: fileUrl.toString() });
+}
+
+async function executeRows(db, sql, args = []) {
+  const result = await db.execute({ sql, args });
+  return normalizeLibsqlRows(result);
+}
+
+function normalizeLibsqlRows(result) {
+  const rows = Array.isArray(result?.rows) ? result.rows : [];
+  if (!rows.length) {
+    return [];
+  }
+
+  const firstRow = rows[0];
+  if (firstRow && typeof firstRow === "object" && !Array.isArray(firstRow)) {
+    return rows;
+  }
+
+  const columns = Array.isArray(result?.columns)
+    ? result.columns.map((column) => {
+        if (typeof column === "string") {
+          return column;
+        }
+        if (column && typeof column === "object" && "name" in column) {
+          return String(column.name ?? "");
+        }
+        return "";
+      })
+    : [];
+
+  if (!columns.length) {
+    return [];
+  }
+
+  return rows.map((row) => {
+    const values = Array.isArray(row) ? row : [];
+    const mapped = {};
+    for (let index = 0; index < columns.length; index += 1) {
+      const column = columns[index];
+      if (column) {
+        mapped[column] = values[index];
+      }
+    }
+    return mapped;
+  });
 }
