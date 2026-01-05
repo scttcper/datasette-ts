@@ -13,7 +13,15 @@ async function main(): Promise<void> {
   const args = process.argv.slice(2);
   const [command, subcommand] = args;
 
+  const helpFlag = args.includes("--help") || args.includes("-h");
+
   if (!command || command === "serve" || command.startsWith("-")) {
+    if (!command || command.startsWith("-")) {
+      if (helpFlag) {
+        printHelp();
+        return;
+      }
+    }
     const serveArgs = command === "serve" ? args.slice(1) : args;
     if (serveArgs.includes("--help") || serveArgs.includes("-h")) {
       printServeHelp();
