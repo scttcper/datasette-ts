@@ -9,15 +9,52 @@ import type { DatabaseRegistry } from "../core/registry.js";
 import type { AssetLoader } from "../http/assets.js";
 import { DEFAULT_ACTIONS } from "../core/auth.js";
 import type { AuthManager } from "../core/auth.js";
+import { resolveHashUrlContext } from "../http/hash-urls.js";
+import type { HashUrlContext } from "../http/hash-urls.js";
+
+type AppOptions = {
+  appCssHash?: string | null;
+  hashUrls?: boolean;
+  hashUrlPrefixLength?: number;
+  defaultCacheTtlHashedSeconds?: number;
+};
 
 export function createApp(
   registry: DatabaseRegistry,
   assets: AssetLoader | undefined,
   auth: AuthManager,
+  options: AppOptions = {},
 ): Hono {
   const app = new Hono();
   const handler = createApiHandler(registry, auth);
   const csvHandler = createCsvHandler(registry, auth);
+  const appCssHref = options.appCssHash
+    ? `/-/static/app.css?${options.appCssHash}`
+    : "/-/static/app.css";
+  const hashConfig = {
+    enabled: options.hashUrls ?? false,
+    hashLength: options.hashUrlPrefixLength,
+    defaultCacheTtlSeconds: options.defaultCacheTtlHashedSeconds,
+  };
+
+  app.use("*", async (c, next) => {
+    const url = new URL(c.req.url);
+    const resolution = await resolveHashUrlContext(registry, url, hashConfig);
+    if (resolution.notFound) {
+      return c.notFound();
+    }
+    if (resolution.redirectUrl) {
+      return c.redirect(resolution.redirectUrl, 302);
+    }
+    c.set("hashContext", resolution.context);
+    await next();
+    if (resolution.context.cacheControl) {
+      const headers = c.res.headers;
+      if (!headers.has("cache-control")) {
+        headers.set("cache-control", resolution.context.cacheControl);
+      }
+    }
+  });
 
   app.use(
     "*",
@@ -25,7 +62,7 @@ export function createApp(
       <html>
         <head>
           <title>{c.get("title") ?? "Datasette TS"}</title>
-          <link rel="stylesheet" href="/-/static/app.css" />
+          <link rel="stylesheet" href={appCssHref} />
           <meta
             name="viewport"
             content="width=device-width, initial-scale=1, shrink-to-fit=no"
@@ -46,8 +83,9 @@ export function createApp(
         </head>
         <body class={c.get("bodyClass") ?? ""}>
           {children}
-          <script>
-            {`document.body.addEventListener("click", (ev) => {
+          <script
+            dangerouslySetInnerHTML={{
+              __html: `document.body.addEventListener("click", (ev) => {
   var target = ev.target;
   var detailsClickedWithin = null;
   while (target && target.tagName != "DETAILS") {
@@ -59,8 +97,9 @@ export function createApp(
   Array.from(document.getElementsByTagName("details"))
     .filter((details) => details.open && details != detailsClickedWithin)
     .forEach((details) => (details.open = false));
-});`}
-          </script>
+});`,
+            }}
+          ></script>
           {c.get("includeTableJs") ? (
             <script src="/-/static/table.js" defer></script>
           ) : null}
@@ -132,13 +171,14 @@ export function createApp(
 
   app.all("*", async (c) => {
     const path = new URL(c.req.url).pathname;
+    const hashContext = (c.get("hashContext") as HashUrlContext | null) ?? null;
     if (path === "/.json" || path.endsWith(".json")) {
-      return handler(c.req.raw);
+      return handler(c.req.raw, hashContext);
     }
     if (path.endsWith(".csv")) {
-      return csvHandler(c.req.raw);
+      return csvHandler(c.req.raw, hashContext);
     }
-    return handleHtmlRequest(c, registry, auth);
+    return handleHtmlRequest(c, registry, auth, { hashContext });
   });
 
   return app;

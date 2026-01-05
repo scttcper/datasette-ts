@@ -147,3 +147,64 @@ Endpoints:
 - `/.json`
 - `/fixtures.json`
 - `/fixtures/attractions.json`
+
+## Deploy to Cloudflare Workers (Alchemy)
+
+This repo includes an Alchemy entrypoint (`alchemy.run.ts`) and a Cloudflare
+Worker handler (`src/worker.ts`). The Alchemy script prepares the D1 import SQL
+and schema metadata for the database specified at deploy time. The Worker expects:
+
+- A D1 binding named `DATASETTE_DB`
+- An Assets binding named `ASSETS`
+- Optional `DATASETTE_DB_NAME` env var (default: `db`)
+- Optional `DATASETTE_SCHEMA` binding (precomputed schema JSON)
+- Optional `DATASETTE_INSPECT_DATA` binding (precomputed inspect data)
+
+Alchemy uses the following environment variables at deploy time:
+
+- `DATASETTE_DB_FILE` (default: `./data/fixtures.db`)
+- `DATASETTE_DB_NAME` (default: `fixtures`)
+- `DATASETTE_PRECOMPUTE_INSPECT` (default: `true`)
+
+Then follow the Alchemy flow:
+
+```bash
+pnpm alchemy configure
+pnpm alchemy login
+pnpm alchemy dev
+pnpm alchemy deploy
+```
+
+### Upload the example database to D1
+
+Alchemy generates `./imports/<db-name>.sql` during deploy (from the SQLite file),
+imports it automatically, and precomputes schema + inspect metadata so the
+Worker can skip D1 introspection and still use immutable info.
+
+If you want to regenerate or import manually, Cloudflare D1 requires a `.sql`
+file, not a raw `.db` file. Use the SQLite CLI to dump the example database and
+then import it with Wrangler.
+
+1) Export the example database to SQL:
+
+```bash
+sqlite3 data/fixtures.db .dump > fixtures.sql
+```
+
+2) Remove the transaction wrapper from `fixtures.sql` (D1 does not accept it):
+
+```bash
+sed -i '' '/^BEGIN TRANSACTION;/d;/^COMMIT;/d' fixtures.sql
+```
+
+3) Import into your D1 database:
+
+```bash
+npx wrangler d1 execute <database_name> --remote --file=fixtures.sql
+```
+
+4) Verify the tables exist:
+
+```bash
+npx wrangler d1 execute <database_name> --remote --command "SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name;"
+```

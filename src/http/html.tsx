@@ -23,6 +23,9 @@ import { resolveSort, sortableColumnsForTable } from "../core/sort.js";
 import type { AuthManager } from "../core/auth.js";
 import { getIncomingForeignKeys } from "../core/foreign-keys.js";
 import { applyLabelExpansion, resolveLabelExpansion } from "../core/labels.js";
+import type { HashUrlContext } from "./hash-urls.js";
+import { resolveDatabaseUrlName } from "./hash-urls.js";
+import { getTableDefinition } from "../db/definitions.js";
 import {
   parseFiltersFromSearchParams,
   parseSearchFromSearchParams,
@@ -43,9 +46,13 @@ export async function handleHtmlRequest(
   c: Context,
   registry: DatabaseRegistry,
   auth: AuthManager,
+  options: { hashContext?: HashUrlContext | null } = {},
 ): Promise<Response> {
   const url = new URL(c.req.url);
-  const { basePath, isJson } = parseJsonPath(url.pathname);
+  const hashContext = options.hashContext ?? null;
+  const { basePath, isJson } = parseJsonPath(
+    hashContext?.normalizedPathname ?? url.pathname,
+  );
   if (isJson) {
     return renderPage(
       c,
@@ -67,8 +74,18 @@ export async function handleHtmlRequest(
         403,
       );
     }
+    const useHashedUrls = hashContext?.useHashedUrls ?? false;
+    const hashLength = hashContext?.hashLength;
     const databases = await Promise.all(
-      registry.listDatabases().map(async (db) => buildIndexDatabaseInfo(registry, db.name)),
+      registry.listDatabases().map(async (db) => {
+        const urlName = await resolveDatabaseUrlName(
+          registry,
+          db.name,
+          useHashedUrls,
+          hashLength,
+        );
+        return buildIndexDatabaseInfo(registry, db.name, urlName);
+      }),
     );
     const siteTitle = registry.getMetadata()?.title ?? "Datasette TS";
     const pageTitle =
@@ -100,6 +117,12 @@ export async function handleHtmlRequest(
   }
   const tableName = segments[1];
   const rowId = segments[2];
+  const databaseUrlName = await resolveDatabaseUrlName(
+    registry,
+    databaseName,
+    hashContext?.useHashedUrls ?? false,
+    hashContext?.hashLength,
+  );
   const config = registry.getDatabase(databaseName);
   if (!config) {
     return renderPage(
@@ -114,7 +137,7 @@ export async function handleHtmlRequest(
   if (!tableName) {
     const sql = url.searchParams.get("sql");
     if (sql && sql.trim()) {
-      return renderQueryEditor(c, registry, databaseName, auth);
+      return renderQueryEditor(c, registry, databaseName, databaseUrlName, auth);
     }
     if (
       !auth.allowed(
@@ -136,12 +159,12 @@ export async function handleHtmlRequest(
     }
     c.set("title", databaseName);
     c.set("bodyClass", `db db-${toCssClass(databaseName)}`);
-    c.set("alternateJson", `/${encodeURIComponent(databaseName)}.json`);
-    return renderDatabase(c, registry, databaseName, auth);
+    c.set("alternateJson", databaseJsonPath(databaseUrlName));
+    return renderDatabase(c, registry, databaseName, databaseUrlName, auth);
   }
 
   if (tableName === "-" && rowId === "query") {
-    return renderQueryEditor(c, registry, databaseName, auth);
+    return renderQueryEditor(c, registry, databaseName, databaseUrlName, auth);
   }
 
   const client = await registry.openClient(databaseName);
@@ -155,6 +178,7 @@ export async function handleHtmlRequest(
           c,
           registry,
           databaseName,
+          databaseUrlName,
           tableName,
           canned,
           auth,
@@ -165,7 +189,7 @@ export async function handleHtmlRequest(
         <PageShell
           crumbs={[
             { label: "home", href: "/" },
-            { label: databaseName, href: `/${encodeURIComponent(databaseName)}` },
+            { label: databaseName, href: databasePath(databaseUrlName) },
           ]}
           title="Not Found"
         >
@@ -188,12 +212,10 @@ export async function handleHtmlRequest(
           <PageShell
             crumbs={[
               { label: "home", href: "/" },
-              { label: databaseName, href: `/${encodeURIComponent(databaseName)}` },
+              { label: databaseName, href: databasePath(databaseUrlName) },
               {
                 label: tableName,
-                href: `/${encodeURIComponent(databaseName)}/${encodeURIComponent(
-                  tableName,
-                )}`,
+                href: databaseTablePath(databaseUrlName, tableName),
               },
             ]}
             title="Forbidden"
@@ -242,14 +264,12 @@ export async function handleHtmlRequest(
       );
       c.set(
         "alternateJson",
-        `/${encodeURIComponent(databaseName)}/${encodeURIComponent(
-          tableName,
-        )}/${encodeURIComponent(rowId)}.json`,
+        databaseRowJsonPath(databaseUrlName, tableName, rowId),
       );
       const foreignKeyTables = await fetchIncomingForeignKeyTables(
         client,
         schema,
-        databaseName,
+        databaseUrlName,
         tableName,
         labeledRow,
       );
@@ -257,6 +277,7 @@ export async function handleHtmlRequest(
         c,
         <RowView
           databaseName={databaseName}
+          databaseUrlName={databaseUrlName}
           tableName={tableName}
           row={labeledRow}
           rowId={rowId}
@@ -306,7 +327,7 @@ export async function handleHtmlRequest(
         <PageShell
           crumbs={[
             { label: "home", href: "/" },
-            { label: databaseName, href: `/${encodeURIComponent(databaseName)}` },
+            { label: databaseName, href: databasePath(databaseUrlName) },
           ]}
           title="Forbidden"
         >
@@ -327,12 +348,10 @@ export async function handleHtmlRequest(
           <PageShell
             crumbs={[
               { label: "home", href: "/" },
-              { label: databaseName, href: `/${encodeURIComponent(databaseName)}` },
+              { label: databaseName, href: databasePath(databaseUrlName) },
               {
                 label: tableName,
-                href: `/${encodeURIComponent(databaseName)}/${encodeURIComponent(
-                  tableName,
-                )}`,
+                href: databaseTablePath(databaseUrlName, tableName),
               },
             ]}
             title="Forbidden"
@@ -419,7 +438,7 @@ export async function handleHtmlRequest(
     );
     c.set(
       "alternateJson",
-      `/${encodeURIComponent(databaseName)}/${encodeURIComponent(tableName)}.json`,
+      databaseTableJsonPath(databaseUrlName, tableName),
     );
     c.set("includeTableJs", true);
     c.set("allowFacet", true);
@@ -442,15 +461,28 @@ export async function handleHtmlRequest(
       { type: "table", database: databaseName, table: tableName },
       actor,
     );
+    const tableDefinition =
+      table.type !== "view"
+        ? await getTableDefinition(client, tableName, "table")
+        : null;
+    const viewDefinition =
+      table.type === "view"
+        ? await getTableDefinition(client, tableName, "view")
+        : null;
     let viewSql: TableViewProps["viewSql"] = null;
     let countSql: TableViewProps["countSql"] = null;
     if (allowExecuteSql) {
-      const query = buildTableQuery(schema, tableName, {
+      const queryOptions: Parameters<typeof buildTableQuery>[2] = {
         ...pageOptions,
         columns: selectedColumns,
-        size: typeof size === "number" && Number.isFinite(size) ? size : undefined,
-        next: typeof next === "number" && Number.isFinite(next) ? next : undefined,
-      });
+      };
+      if (typeof size === "number" && Number.isFinite(size)) {
+        queryOptions.size = size;
+      }
+      if (typeof next === "number" && Number.isFinite(next)) {
+        queryOptions.next = next;
+      }
+      const query = buildTableQuery(schema, tableName, queryOptions);
       viewSql = { sql: query.sql, params: query.params };
       countSql = query.countSql;
     }
@@ -458,7 +490,10 @@ export async function handleHtmlRequest(
       c,
       <TableView
         databaseName={databaseName}
+        databaseUrlName={databaseUrlName}
         tableName={tableName}
+        tableDefinition={tableDefinition}
+        viewDefinition={viewDefinition}
         allowExecuteSql={allowExecuteSql}
         rows={labeledRows}
         columns={page.columns}
@@ -518,7 +553,7 @@ function IndexView(props: {
             <h2
               style={`padding-left: 10px; border-left: 10px solid #${db.color}`}
             >
-              <a href={`/${encodeURIComponent(db.name)}`}>{db.name}</a>
+              <a href={databasePath(db.urlName)}>{db.name}</a>
             </h2>
             <p>
               {formatCount(db.tablesCount)} table
@@ -529,9 +564,7 @@ function IndexView(props: {
                 {db.tablesAndViewsTruncated.map((tableName, index) => (
                   <Fragment>
                     <a
-                      href={`/${encodeURIComponent(db.name)}/${encodeURIComponent(
-                        tableName,
-                      )}`}
+                      href={databaseTablePath(db.urlName, tableName)}
                     >
                       {tableName}
                     </a>
@@ -541,7 +574,7 @@ function IndexView(props: {
                 {db.tablesAndViewsMore ? (
                   <Fragment>
                     ,{" "}
-                    <a href={`/${encodeURIComponent(db.name)}`}>...</a>
+                    <a href={databasePath(db.urlName)}>...</a>
                   </Fragment>
                 ) : null}
               </p>
@@ -557,6 +590,7 @@ async function renderDatabase(
   c: Context,
   registry: DatabaseRegistry,
   databaseName: string,
+  databaseUrlName: string,
   auth: AuthManager,
 ): Promise<Response> {
   const schema = await registry.getSchema(databaseName);
@@ -582,7 +616,7 @@ async function renderDatabase(
     <PageShell
       crumbs={[
         { label: "home", href: "/" },
-        { label: databaseName, href: `/${encodeURIComponent(databaseName)}` },
+        { label: databaseName, href: databasePath(databaseUrlName) },
       ]}
       title={metadata?.title ?? databaseName}
     >
@@ -593,16 +627,16 @@ async function renderDatabase(
         <h1>{metadata?.title ?? databaseName}</h1>
       </div>
       <p class="table-actions">
-        <a href={`/${encodeURIComponent(databaseName)}.json`}>View JSON</a>
+        <a href={databaseJsonPath(databaseUrlName)}>View JSON</a>
         <span> · </span>
-        <a href={`/${encodeURIComponent(databaseName)}/-/query`}>SQL</a>
+        <a href={databaseQueryPath(databaseUrlName)}>SQL</a>
       </p>
       <MetadataDescription metadata={metadata} />
       {allowExecuteSql ? (
         <form
           class="sql core"
           method="get"
-          action={`/${encodeURIComponent(databaseName)}`}
+          action={databasePath(databaseUrlName)}
         >
           <h3>Custom SQL query</h3>
           <p>
@@ -675,7 +709,7 @@ async function renderDatabase(
           <ul class="bullets">
             {Object.entries(cannedQueries).map(([name, query]) => (
               <li>
-                <a href={`/${encodeURIComponent(databaseName)}/${encodeURIComponent(name)}`}>
+                <a href={databaseQueryPathName(databaseUrlName, name)}>
                   {query.title ?? name}
                 </a>
               </li>
@@ -687,9 +721,7 @@ async function renderDatabase(
         {tables.map((table) => (
           <li>
             <a
-              href={`/${encodeURIComponent(databaseName)}/${encodeURIComponent(
-                table.name,
-              )}`}
+              href={databaseTablePath(databaseUrlName, table.name)}
             >
               {table.name}
             </a>
@@ -702,7 +734,10 @@ async function renderDatabase(
 
 type TableViewProps = {
   databaseName: string;
+  databaseUrlName: string;
   tableName: string;
+  tableDefinition: string | null;
+  viewDefinition: string | null;
   allowExecuteSql: boolean;
   rows: Record<string, unknown>[];
   columns: string[];
@@ -759,7 +794,7 @@ function TableView(props: TableViewProps) {
     props.viewSql ? (
       <a
         class="count-sql"
-        href={buildSqlLink(props.databaseName, props.countSql, props.viewSql.params)}
+        href={buildSqlLink(props.databaseUrlName, props.countSql, props.viewSql.params)}
       >
         count all
       </a>
@@ -772,12 +807,10 @@ function TableView(props: TableViewProps) {
     <PageShell
       crumbs={[
         { label: "home", href: "/" },
-        { label: props.databaseName, href: `/${encodeURIComponent(props.databaseName)}` },
+        { label: props.databaseName, href: databasePath(props.databaseUrlName) },
         {
           label: props.tableName,
-          href: `/${encodeURIComponent(props.databaseName)}/${encodeURIComponent(
-            props.tableName,
-          )}`,
+          href: databaseTablePath(props.databaseUrlName, props.tableName),
         },
       ]}
       title={pageTitle}
@@ -794,9 +827,7 @@ function TableView(props: TableViewProps) {
       </h3>
       <form
         class="filters"
-        action={`/${encodeURIComponent(props.databaseName)}/${encodeURIComponent(
-          props.tableName,
-        )}`}
+        action={databaseTablePath(props.databaseUrlName, props.tableName)}
         method="get"
       >
         {supportsSearchForColumns(props.columnDetails) ? (
@@ -890,7 +921,7 @@ function TableView(props: TableViewProps) {
             class="not-underlined"
             title={props.viewSql.sql}
             href={buildSqlLink(
-              props.databaseName,
+              props.databaseUrlName,
               props.viewSql.sql,
               props.viewSql.params,
             )}
@@ -905,7 +936,7 @@ function TableView(props: TableViewProps) {
           href={toPathOnly(
             exportUrl(
               props.requestUrl,
-              props.databaseName,
+              props.databaseUrlName,
               props.tableName,
               "json",
               { _shape: null, _labels: props.exportLabelsOn ? "on" : null },
@@ -919,7 +950,7 @@ function TableView(props: TableViewProps) {
           href={toPathOnly(
             exportUrl(
               props.requestUrl,
-              props.databaseName,
+              props.databaseUrlName,
               props.tableName,
               "csv",
               { _labels: props.exportLabelsOn ? "on" : null, _size: "max" },
@@ -1011,7 +1042,7 @@ function TableView(props: TableViewProps) {
                       {column === "Link" ? (
                         <a
                           href={`/${encodeURIComponent(
-                            props.databaseName,
+                            props.databaseUrlName,
                           )}/${encodeURIComponent(props.tableName)}/${encodeRowId(
                             row,
                             linkKeys,
@@ -1023,7 +1054,7 @@ function TableView(props: TableViewProps) {
                         (props.primaryKeys.length > 0 || column === "rowid") ? (
                         <a
                           href={`/${encodeURIComponent(
-                            props.databaseName,
+                            props.databaseUrlName,
                           )}/${encodeURIComponent(props.tableName)}/${encodeRowId(
                             row,
                             props.primaryKeys.length > 0
@@ -1035,7 +1066,7 @@ function TableView(props: TableViewProps) {
                         </a>
                       ) : (
                         renderForeignKeyValue({
-                          databaseName: props.databaseName,
+                          databaseUrlName: props.databaseUrlName,
                           column,
                           labelSpecByColumn,
                           value: row[column],
@@ -1062,7 +1093,7 @@ function TableView(props: TableViewProps) {
           <a
             href={exportUrl(
               props.requestUrl,
-              props.databaseName,
+              props.databaseUrlName,
               props.tableName,
               "json",
               { _shape: null, _labels: props.exportLabelsOn ? "on" : null },
@@ -1074,7 +1105,7 @@ function TableView(props: TableViewProps) {
           <a
             href={exportUrl(
               props.requestUrl,
-              props.databaseName,
+              props.databaseUrlName,
               props.tableName,
               "json",
               { _shape: "array", _labels: props.exportLabelsOn ? "on" : null },
@@ -1086,7 +1117,7 @@ function TableView(props: TableViewProps) {
           <a
             href={exportUrl(
               props.requestUrl,
-              props.databaseName,
+              props.databaseUrlName,
               props.tableName,
               "json",
               {
@@ -1104,7 +1135,7 @@ function TableView(props: TableViewProps) {
               <a
                 href={exportUrl(
                   props.requestUrl,
-                  props.databaseName,
+                  props.databaseUrlName,
                   props.tableName,
                   "json",
                   { _shape: "object", _labels: props.exportLabelsOn ? "on" : null },
@@ -1119,7 +1150,7 @@ function TableView(props: TableViewProps) {
           class="core"
           action={exportUrl(
             props.requestUrl,
-            props.databaseName,
+            props.databaseUrlName,
             props.tableName,
             "csv",
             { _labels: null, _size: null, _stream: null, _dl: null },
@@ -1153,12 +1184,19 @@ function TableView(props: TableViewProps) {
           </p>
         </form>
       </div>
+      {props.tableDefinition ? (
+        <pre class="wrapped-sql">{props.tableDefinition}</pre>
+      ) : null}
+      {props.viewDefinition ? (
+        <pre class="wrapped-sql">{props.viewDefinition}</pre>
+      ) : null}
     </PageShell>
   );
 }
 
 type RowViewProps = {
   databaseName: string;
+  databaseUrlName: string;
   tableName: string;
   row: Record<string, unknown>;
   rowId: string;
@@ -1194,12 +1232,10 @@ function RowView(props: RowViewProps) {
     <PageShell
       crumbs={[
         { label: "home", href: "/" },
-        { label: props.databaseName, href: `/${encodeURIComponent(props.databaseName)}` },
+        { label: props.databaseName, href: databasePath(props.databaseUrlName) },
         {
           label: props.tableName,
-          href: `/${encodeURIComponent(props.databaseName)}/${encodeURIComponent(
-            props.tableName,
-          )}`,
+          href: databaseTablePath(props.databaseUrlName, props.tableName),
         },
       ]}
       title={`${props.databaseName}: ${props.tableName}`}
@@ -1242,7 +1278,7 @@ function RowView(props: RowViewProps) {
                   )}`}
                 >
                   {renderForeignKeyValue({
-                    databaseName: props.databaseName,
+                    databaseUrlName: props.databaseUrlName,
                     column,
                     labelSpecByColumn,
                     value: props.row[column],
@@ -1276,6 +1312,7 @@ async function renderCannedQuery(
   c: Context,
   registry: DatabaseRegistry,
   databaseName: string,
+  databaseUrlName: string,
   queryName: string,
   canned: {
     sql: string;
@@ -1297,8 +1334,8 @@ async function renderCannedQuery(
       <PageShell
         crumbs={[
           { label: "home", href: "/" },
-          { label: databaseName, href: `/${encodeURIComponent(databaseName)}` },
-          { label: queryName, href: `/${encodeURIComponent(databaseName)}/${encodeURIComponent(queryName)}` },
+          { label: databaseName, href: databasePath(databaseUrlName) },
+          { label: queryName, href: databaseQueryPathName(databaseUrlName, queryName) },
         ]}
         title="Forbidden"
       >
@@ -1314,11 +1351,11 @@ async function renderCannedQuery(
     const namedParams = extractNamedParams(sql);
     const exportParams = buildQueryExportParams({ params });
     const exportJsonUrl = buildQueryExportUrl(
-      `/${encodeURIComponent(databaseName)}/${encodeURIComponent(queryName)}.json`,
+      databaseQueryJsonPath(databaseUrlName, queryName),
       exportParams,
     );
     const exportCsvUrl = buildQueryExportUrl(
-      `/${encodeURIComponent(databaseName)}/${encodeURIComponent(queryName)}.csv`,
+      databaseQueryCsvPath(databaseUrlName, queryName),
       exportParams,
     );
     let result: Awaited<ReturnType<typeof executeSelectQuery>> | null = null;
@@ -1333,8 +1370,8 @@ async function renderCannedQuery(
       <PageShell
         crumbs={[
           { label: "home", href: "/" },
-          { label: databaseName, href: `/${encodeURIComponent(databaseName)}` },
-          { label: queryName, href: `/${encodeURIComponent(databaseName)}/${encodeURIComponent(queryName)}` },
+          { label: databaseName, href: databasePath(databaseUrlName) },
+          { label: queryName, href: databaseQueryPathName(databaseUrlName, queryName) },
         ]}
         title={canned.title ?? queryName}
       >
@@ -1352,9 +1389,7 @@ async function renderCannedQuery(
         <form
           class="sql core"
           method="get"
-          action={`/${encodeURIComponent(databaseName)}/${encodeURIComponent(
-            queryName,
-          )}`}
+          action={databaseQueryPathName(databaseUrlName, queryName)}
         >
           <h3>
             Custom SQL query
@@ -1438,6 +1473,7 @@ async function renderQueryEditor(
   c: Context,
   registry: DatabaseRegistry,
   databaseName: string,
+  databaseUrlName: string,
   auth: AuthManager,
 ): Promise<Response> {
   const actor = auth.actorFromRequest(c.req.raw);
@@ -1452,7 +1488,7 @@ async function renderQueryEditor(
         <PageShell
           crumbs={[
             { label: "home", href: "/" },
-            { label: databaseName, href: `/${encodeURIComponent(databaseName)}` },
+            { label: databaseName, href: databasePath(databaseUrlName) },
           ]}
           title="Forbidden"
         >
@@ -1483,11 +1519,11 @@ async function renderQueryEditor(
     const databaseColor = await registry.getDatabaseColor(databaseName);
     const exportParams = buildQueryExportParams({ sql, params });
     const exportJsonUrl = buildQueryExportUrl(
-      `/${encodeURIComponent(databaseName)}.json`,
+      databaseJsonPath(databaseUrlName),
       exportParams,
     );
     const exportCsvUrl = buildQueryExportUrl(
-      `/${encodeURIComponent(databaseName)}.csv`,
+      databaseCsvPath(databaseUrlName),
       exportParams,
     );
     let result: Awaited<ReturnType<typeof executeSelectQuery>> | null = null;
@@ -1504,7 +1540,7 @@ async function renderQueryEditor(
       <PageShell
         crumbs={[
           { label: "home", href: "/" },
-          { label: databaseName, href: `/${encodeURIComponent(databaseName)}` },
+          { label: databaseName, href: databasePath(databaseUrlName) },
         ]}
         title="SQL"
       >
@@ -1517,7 +1553,7 @@ async function renderQueryEditor(
         <form
           class="sql core"
           method="get"
-          action={`/${encodeURIComponent(databaseName)}`}
+          action={databasePath(databaseUrlName)}
         >
           <h3>
             Custom SQL query
@@ -1898,8 +1934,74 @@ function filterColumns(columns: string[]): string[] {
   return columns;
 }
 
+function databasePath(databaseUrlName: string): string {
+  return `/${encodeURIComponent(databaseUrlName)}`;
+}
+
+function databaseJsonPath(databaseUrlName: string): string {
+  return `${databasePath(databaseUrlName)}.json`;
+}
+
+function databaseCsvPath(databaseUrlName: string): string {
+  return `${databasePath(databaseUrlName)}.csv`;
+}
+
+function databaseQueryPath(databaseUrlName: string): string {
+  return `${databasePath(databaseUrlName)}/-/query`;
+}
+
+function databaseQueryPathName(
+  databaseUrlName: string,
+  queryName: string,
+): string {
+  return `${databasePath(databaseUrlName)}/${encodeURIComponent(queryName)}`;
+}
+
+function databaseQueryJsonPath(
+  databaseUrlName: string,
+  queryName: string,
+): string {
+  return `${databaseQueryPathName(databaseUrlName, queryName)}.json`;
+}
+
+function databaseQueryCsvPath(
+  databaseUrlName: string,
+  queryName: string,
+): string {
+  return `${databaseQueryPathName(databaseUrlName, queryName)}.csv`;
+}
+
+function databaseTablePath(databaseUrlName: string, tableName: string): string {
+  return `${databasePath(databaseUrlName)}/${encodeURIComponent(tableName)}`;
+}
+
+function databaseTableJsonPath(
+  databaseUrlName: string,
+  tableName: string,
+): string {
+  return `${databaseTablePath(databaseUrlName, tableName)}.json`;
+}
+
+function databaseRowPath(
+  databaseUrlName: string,
+  tableName: string,
+  rowId: string,
+): string {
+  return `${databaseTablePath(databaseUrlName, tableName)}/${encodeURIComponent(
+    rowId,
+  )}`;
+}
+
+function databaseRowJsonPath(
+  databaseUrlName: string,
+  tableName: string,
+  rowId: string,
+): string {
+  return `${databaseRowPath(databaseUrlName, tableName, rowId)}.json`;
+}
+
 function buildSqlLink(
-  databaseName: string,
+  databaseUrlName: string,
   sql: string,
   params: Record<string, string>,
 ): string {
@@ -1908,7 +2010,7 @@ function buildSqlLink(
   for (const [key, value] of Object.entries(params)) {
     search.set(key, value);
   }
-  return `/${encodeURIComponent(databaseName)}?${search.toString()}`;
+  return `${databasePath(databaseUrlName)}?${search.toString()}`;
 }
 
 function extractNamedParams(sql: string): string[] {
@@ -1998,8 +2100,10 @@ const URL_TRUNCATE_AT = 50;
 async function buildIndexDatabaseInfo(
   registry: DatabaseRegistry,
   databaseName: string,
+  databaseUrlName: string,
 ): Promise<{
   name: string;
+  urlName: string;
   tablesCount: number;
   tablesAndViewsTruncated: string[];
   tablesAndViewsMore: boolean;
@@ -2050,6 +2154,7 @@ async function buildIndexDatabaseInfo(
       .map((table) => table.name);
   return {
     name: databaseName,
+    urlName: databaseUrlName,
     tablesCount: tables.length,
     tablesAndViewsTruncated: sorted,
     tablesAndViewsMore: tables.length > INDEX_TRUNCATE_AT,
@@ -2118,7 +2223,7 @@ async function countTableRows(
 async function fetchIncomingForeignKeyTables(
   client: SqliteClient,
   schema: DatabaseSchema,
-  databaseName: string,
+  databaseUrlName: string,
   tableName: string,
   row: Record<string, unknown>,
 ): Promise<
@@ -2173,11 +2278,10 @@ async function fetchIncomingForeignKeyTables(
       const key = fk.otherColumn.startsWith("_")
         ? `${fk.otherColumn}__exact`
         : fk.otherColumn;
-      const link = `/${encodeURIComponent(
-        databaseName,
-      )}/${encodeURIComponent(fk.otherTable)}?${encodeURIComponent(
-        key,
-      )}=${encodeURIComponent(String(pkValue))}`;
+      const link = `${databaseTablePath(
+        databaseUrlName,
+        fk.otherTable,
+      )}?${encodeURIComponent(key)}=${encodeURIComponent(String(pkValue))}`;
       return {
         ...fk,
         count: Number.isNaN(countValue) ? 0 : countValue,
@@ -2190,7 +2294,7 @@ async function fetchIncomingForeignKeyTables(
 }
 
 function renderForeignKeyValue(props: {
-  databaseName: string;
+  databaseUrlName: string;
   column: string;
   labelSpecByColumn: Map<
     string,
@@ -2219,11 +2323,11 @@ function renderForeignKeyValue(props: {
   if (rawValue == null) {
     return formatValue(props.value);
   }
-  const href = `/${encodeURIComponent(
-    props.databaseName,
-  )}/${encodeURIComponent(spec.otherTable)}/${encodeURIComponent(
+  const href = databaseRowPath(
+    props.databaseUrlName,
+    spec.otherTable,
     String(rawValue),
-  )}`;
+  );
   if (isExpandedLabel(props.value)) {
     return (
       <span>
@@ -2507,15 +2611,13 @@ function nextPageUrl(requestUrl: string, next: number): string {
 
 function exportUrl(
   requestUrl: string,
-  databaseName: string,
+  databaseUrlName: string,
   tableName: string,
   format: "json" | "csv",
   extraParams?: Record<string, string | null>,
 ): string {
   const url = new URL(requestUrl);
-  url.pathname = `/${encodeURIComponent(databaseName)}/${encodeURIComponent(
-    tableName,
-  )}.${format}`;
+  url.pathname = `${databaseTablePath(databaseUrlName, tableName)}.${format}`;
   url.searchParams.delete("_next");
   if (extraParams) {
     for (const [key, value] of Object.entries(extraParams)) {

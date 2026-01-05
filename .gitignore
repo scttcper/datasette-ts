@@ -10,3 +10,4 @@ data/*.db
 src/**/*.js
 src/**/*.d.ts
 src/**/*.map
+.alchemy

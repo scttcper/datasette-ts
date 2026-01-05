@@ -7,6 +7,11 @@ type BunGlobal = {
 export async function openSqlite(
   options: SqliteOpenOptions,
 ): Promise<SqliteClient> {
+  if (options.d1) {
+    const mod = await import("./d1.js");
+    return mod.openD1Sqlite(options);
+  }
+
   const isBun = typeof (globalThis as BunGlobal).Bun !== "undefined";
 
   if (isBun) {

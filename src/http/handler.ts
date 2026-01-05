@@ -10,13 +10,20 @@ import { applyJsonColumns, applyShape, parseShape } from "./shape.js";
 import { jsonResponse } from "./response.js";
 import type { DatabaseSchema } from "../db/introspection.js";
 import { applyLabelExpansion, resolveLabelExpansion } from "../core/labels.js";
+import type { HashUrlContext } from "./hash-urls.js";
+import { resolveDatabaseUrlName } from "./hash-urls.js";
 
-export type ApiHandler = (request: Request) => Promise<Response>;
+export type ApiHandler = (
+  request: Request,
+  hashContext?: HashUrlContext | null,
+) => Promise<Response>;
 
 export function createApiHandler(registry: DatabaseRegistry, auth: AuthManager): ApiHandler {
-  return async (request) => {
+  return async (request, hashContext) => {
     const url = new URL(request.url);
-    const { basePath, isJson } = parseJsonPath(url.pathname);
+    const { basePath, isJson } = parseJsonPath(
+      hashContext?.normalizedPathname ?? url.pathname,
+    );
     const actor = auth.actorFromRequest(request);
 
     if (!isJson) {
@@ -34,7 +41,7 @@ export function createApiHandler(registry: DatabaseRegistry, auth: AuthManager):
           { status: 403 },
         );
       }
-      return jsonResponse(buildIndexJson(registry));
+      return jsonResponse(await buildIndexJson(registry, hashContext));
     }
 
     const databaseName = segments[0];
@@ -306,14 +313,29 @@ function parseBooleanParam(value: string | null): boolean {
   return ["1", "true", "on", "yes"].includes(value.toLowerCase());
 }
 
-function buildIndexJson(registry: DatabaseRegistry) {
+async function buildIndexJson(
+  registry: DatabaseRegistry,
+  hashContext?: HashUrlContext | null,
+) {
+  const useHashedUrls = hashContext?.useHashedUrls ?? false;
+  const hashLength = hashContext?.hashLength;
+  const databases = await Promise.all(
+    registry.listDatabases().map(async (db) => ({
+      name: db.name,
+      path: `/${encodeURIComponent(
+        await resolveDatabaseUrlName(
+          registry,
+          db.name,
+          useHashedUrls,
+          hashLength,
+        ),
+      )}`,
+    })),
+  );
   return {
     ok: true,
     metadata: registry.getMetadata() ?? {},
-    databases: registry.listDatabases().map((db) => ({
-      name: db.name,
-      path: `/${encodeURIComponent(db.name)}`,
-    })),
+    databases,
   };
 }
 

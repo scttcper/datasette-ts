@@ -6,8 +6,12 @@ import { resolveSort } from "../core/sort.js";
 import type { AuthManager } from "../core/auth.js";
 import { applyLabelExpansion, resolveLabelExpansion } from "../core/labels.js";
 import { executeSelectQuery } from "../core/query.js";
+import type { HashUrlContext } from "./hash-urls.js";
 
-export type CsvHandler = (request: Request) => Promise<Response>;
+export type CsvHandler = (
+  request: Request,
+  hashContext?: HashUrlContext | null,
+) => Promise<Response>;
 
 const DEFAULT_CSV_LIMIT = 1000;
 
@@ -15,9 +19,11 @@ export function createCsvHandler(
   registry: DatabaseRegistry,
   auth: AuthManager,
 ): CsvHandler {
-  return async (request) => {
+  return async (request, hashContext) => {
     const url = new URL(request.url);
-    const { basePath, isCsv } = parseCsvPath(url.pathname);
+    const { basePath, isCsv } = parseCsvPath(
+      hashContext?.normalizedPathname ?? url.pathname,
+    );
     if (!isCsv) {
       return new Response("Not Found", { status: 404 });
     }
@@ -73,6 +79,11 @@ export function createCsvHandler(
           );
         }
         return new Response(csv, { headers });
+      }
+      if (!tableName) {
+        return new Response("CSV export requires a table when no SQL is provided.", {
+          status: 400,
+        });
       }
       const schema = await registry.getSchema(databaseName);
       const table = schema.tables[tableName];

@@ -1,7 +1,3 @@
-import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { stat } from "node:fs/promises";
-
 import { openSqlite } from "../db/sqlite/index.js";
 import { introspectDatabase } from "../db/introspection.js";
 import type { InspectData } from "./inspect.js";
@@ -13,12 +9,13 @@ import type {
 } from "./metadata.js";
 
 import type { DatabaseSchema } from "../db/introspection.js";
-import type { SqliteClient } from "../db/sqlite/types.js";
+import type { D1Database, SqliteClient } from "../db/sqlite/types.js";
 
 export type DatabaseConfig = {
   name: string;
   filename: string;
   mutable?: boolean;
+  d1?: D1Database;
 };
 
 export class DatabaseRegistry {
@@ -56,6 +53,7 @@ export class DatabaseRegistry {
     return openSqlite({
       filename: config.filename,
       readOnly: true,
+      d1: config.d1,
     });
   }
 
@@ -79,7 +77,8 @@ export class DatabaseRegistry {
     if (hash) {
       return hash.slice(0, 6);
     }
-    return createHash("md5").update(name).digest("hex").slice(0, 6);
+    const fallback = await sha256Hex(name);
+    return fallback.slice(0, 6);
   }
 
   async getDatabaseHash(name: string): Promise<string | null> {
@@ -95,18 +94,20 @@ export class DatabaseRegistry {
       this.hashCache.set(name, null);
       return null;
     }
+    if (config.d1) {
+      this.hashCache.set(name, null);
+      return null;
+    }
     const inspectHash = this.inspectData?.[name]?.hash;
     if (inspectHash) {
       this.hashCache.set(name, inspectHash);
       return inspectHash;
     }
-    try {
-      await stat(config.filename);
-    } catch {
+    const hash = await hashFile(config.filename);
+    if (!hash) {
       this.hashCache.set(name, null);
       return null;
     }
-    const hash = await hashFile(config.filename);
     this.hashCache.set(name, hash);
     return hash;
   }
@@ -146,12 +147,45 @@ export class DatabaseRegistry {
   }
 }
 
-async function hashFile(path: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const hash = createHash("sha256");
-    const stream = createReadStream(path, { highWaterMark: 1024 * 1024 });
-    stream.on("data", (chunk) => hash.update(chunk));
-    stream.on("error", reject);
-    stream.on("end", () => resolve(hash.digest("hex")));
-  });
+async function hashFile(path: string): Promise<string | null> {
+  if (!isNodeRuntime()) {
+    return null;
+  }
+  try {
+    const fs = await import("node:fs/promises");
+    const data = await fs.readFile(path);
+    return sha256Hex(data);
+  } catch {
+    return null;
+  }
+}
+
+async function sha256Hex(input: ArrayBuffer | Uint8Array | string): Promise<string> {
+  const data =
+    typeof input === "string"
+      ? new TextEncoder().encode(input)
+      : input instanceof ArrayBuffer
+        ? new Uint8Array(input)
+        : input;
+  const digest = await subtleDigest(data);
+  return bufferToHex(digest);
+}
+
+async function subtleDigest(data: Uint8Array): Promise<ArrayBuffer> {
+  if (globalThis.crypto?.subtle) {
+    return globalThis.crypto.subtle.digest("SHA-256", data);
+  }
+  const mod = await import("node:crypto");
+  return mod.webcrypto.subtle.digest("SHA-256", data);
+}
+
+function bufferToHex(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  return Array.from(bytes)
+    .map((value) => value.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+function isNodeRuntime(): boolean {
+  return typeof process !== "undefined" && !!process.versions?.node;
 }

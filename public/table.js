@@ -215,6 +215,34 @@ function initTableActions() {
   });
 }
 
+function addButtonsToFilterRows() {
+  var rows = Array.from(document.querySelectorAll(".filter-row")).filter((el) =>
+    el.querySelector(".filter-op"),
+  );
+  rows.forEach((row) => {
+    var a = document.createElement("a");
+    a.setAttribute("href", "#");
+    a.setAttribute("aria-label", "Remove this filter");
+    a.style.textDecoration = "none";
+    a.style.marginLeft = "0.4em";
+    a.innerText = "✖";
+    a.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      let row = ev.target.closest("div");
+      row.querySelector("select").value = "";
+      row.querySelector(".filter-op select").value = "exact";
+      row.querySelector("input.filter-value").value = "";
+      ev.target.closest("a").style.display = "none";
+    });
+    row.appendChild(a);
+    var column = row.querySelector("select");
+    if (!column.value) {
+      a.style.display = "none";
+    }
+  });
+}
+
 document.addEventListener("DOMContentLoaded", () => {
   initTableActions();
+  addButtonsToFilterRows();
 });
