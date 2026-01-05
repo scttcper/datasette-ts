@@ -1,23 +1,35 @@
 {
   "name": "datasette-ts",
-  "private": true,
+  "version": "0.1.0",
+  "private": false,
   "type": "module",
+  "bin": {
+    "datasette-ts": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "public",
+    "scripts",
+    "README.md"
+  ],
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.build.json",
+    "prepack": "npm run build",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "test:watch": "vitest"
   },
   "dependencies": {
     "@hono/node-server": "^1.19.7",
+    "alchemy": "latest",
     "better-sqlite3": "^12.5.0",
     "drizzle-orm": "^0.45.1",
     "hono": "^4.11.3",
     "yaml": "^2.8.2"
   },
   "devDependencies": {
-    "alchemy": "latest",
     "@types/better-sqlite3": "^7.6.13",
+    "@types/node": "^24.3.0",
     "tsx": "^4.21.0",
     "typescript": "^5.9.3",
     "vitest": "^4.0.16"
