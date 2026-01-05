@@ -14,7 +14,8 @@ export function openD1Sqlite(options: SqliteOpenOptions): SqliteClient {
       const statement = params?.length ? db.prepare(sql).bind(...params) : db.prepare(sql);
       const result = await statement.all();
       const rows = (result.results ?? []) as SqliteRow[];
-      const columns = rows.length > 0 ? Object.keys(rows[0]) : [];
+      const firstRow = rows[0];
+      const columns = firstRow ? Object.keys(firstRow) : [];
       return { rows, columns };
     },
     close() {

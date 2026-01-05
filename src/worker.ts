@@ -1,7 +1,7 @@
 import type { D1Database } from "./db/sqlite/types.js";
 import type { DatabaseSchema } from "./db/introspection.js";
 import { createApp } from "./server/app.js";
-import { DatabaseRegistry } from "./core/registry-worker.js";
+import { DatabaseRegistry } from "./core/registry.js";
 import { AuthManager } from "./core/auth.js";
 type Env = {
   DATASETTE_DB: D1Database;
@@ -36,13 +36,18 @@ export default {
       const databaseName = env.DATASETTE_DB_NAME ?? "db";
       const schemaOverrides = parseSchemaOverrides(env.DATASETTE_SCHEMA);
       const inspectData = parseInspectData(env.DATASETTE_INSPECT_DATA);
-      const registry = new DatabaseRegistry([
-        {
-          name: databaseName,
-          filename: ":memory:",
-          d1: env.DATASETTE_DB,
-        },
-      ], undefined, inspectData, schemaOverrides);
+      const registry = new DatabaseRegistry(
+        [
+          {
+            name: databaseName,
+            filename: ":memory:",
+            d1: env.DATASETTE_DB,
+          },
+        ],
+        undefined,
+        inspectData,
+        schemaOverrides,
+      );
       const auth = new AuthManager();
       cachedApp = createApp(registry, undefined, auth, {
         appCssHash: cachedAppCssHash,

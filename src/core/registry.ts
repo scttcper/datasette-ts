@@ -24,17 +24,20 @@ export class DatabaseRegistry {
   private hashCache: Map<string, string | null>;
   private metadata: Metadata | null;
   private inspectData: InspectData | null;
+  private schemaOverrides: Record<string, DatabaseSchema> | null;
 
   constructor(
     configs: DatabaseConfig[],
     metadata?: Metadata | null,
     inspectData?: InspectData | null,
+    schemaOverrides?: Record<string, DatabaseSchema> | null,
   ) {
     this.configs = new Map(configs.map((config) => [config.name, config]));
     this.schemaCache = new Map();
     this.hashCache = new Map();
     this.metadata = metadata ?? null;
     this.inspectData = inspectData ?? null;
+    this.schemaOverrides = schemaOverrides ?? null;
   }
 
   listDatabases(): DatabaseConfig[] {
@@ -50,14 +53,21 @@ export class DatabaseRegistry {
     if (!config) {
       throw new Error(`Unknown database: ${name}`);
     }
-    return openSqlite({
+    const options = {
       filename: config.filename,
       readOnly: true,
-      d1: config.d1,
+    };
+    return openSqlite({
+      ...options,
+      ...(config.d1 ? { d1: config.d1 } : {}),
     });
   }
 
   async getSchema(name: string): Promise<DatabaseSchema> {
+    const override = this.schemaOverrides?.[name];
+    if (override) {
+      return override;
+    }
     const cached = this.schemaCache.get(name);
     if (cached) {
       return cached;
@@ -161,22 +171,28 @@ async function hashFile(path: string): Promise<string | null> {
 }
 
 async function sha256Hex(input: ArrayBuffer | Uint8Array | string): Promise<string> {
-  const data =
+  const buffer =
     typeof input === "string"
-      ? new TextEncoder().encode(input)
+      ? toArrayBuffer(new TextEncoder().encode(input))
       : input instanceof ArrayBuffer
-        ? new Uint8Array(input)
-        : input;
-  const digest = await subtleDigest(data);
+        ? input
+        : toArrayBuffer(input);
+  const digest = await subtleDigest(buffer);
   return bufferToHex(digest);
 }
 
-async function subtleDigest(data: Uint8Array): Promise<ArrayBuffer> {
+async function subtleDigest(data: ArrayBuffer): Promise<ArrayBuffer> {
   if (globalThis.crypto?.subtle) {
     return globalThis.crypto.subtle.digest("SHA-256", data);
   }
   const mod = await import("node:crypto");
   return mod.webcrypto.subtle.digest("SHA-256", data);
+}
+
+function toArrayBuffer(data: Uint8Array): ArrayBuffer {
+  const copy = new Uint8Array(data.length);
+  copy.set(data);
+  return copy.buffer;
 }
 
 function bufferToHex(buffer: ArrayBuffer): string {

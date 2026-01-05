@@ -12,6 +12,10 @@ import type { AuthManager } from "../core/auth.js";
 import { resolveHashUrlContext } from "../http/hash-urls.js";
 import type { HashUrlContext } from "../http/hash-urls.js";
 
+type AppVariables = {
+  hashContext: HashUrlContext | null;
+};
+
 type AppOptions = {
   appCssHash?: string | null;
   hashUrls?: boolean;
@@ -24,8 +28,8 @@ export function createApp(
   assets: AssetLoader | undefined,
   auth: AuthManager,
   options: AppOptions = {},
-): Hono {
-  const app = new Hono();
+): Hono<{ Variables: AppVariables }> {
+  const app = new Hono<{ Variables: AppVariables }>();
   const handler = createApiHandler(registry, auth);
   const csvHandler = createCsvHandler(registry, auth);
   const appCssHref = options.appCssHash
@@ -33,8 +37,12 @@ export function createApp(
     : "/-/static/app.css";
   const hashConfig = {
     enabled: options.hashUrls ?? false,
-    hashLength: options.hashUrlPrefixLength,
-    defaultCacheTtlSeconds: options.defaultCacheTtlHashedSeconds,
+    ...(options.hashUrlPrefixLength !== undefined
+      ? { hashLength: options.hashUrlPrefixLength }
+      : {}),
+    ...(options.defaultCacheTtlHashedSeconds !== undefined
+      ? { defaultCacheTtlSeconds: options.defaultCacheTtlHashedSeconds }
+      : {}),
   };
 
   app.use("*", async (c, next) => {
@@ -171,7 +179,7 @@ export function createApp(
 
   app.all("*", async (c) => {
     const path = new URL(c.req.url).pathname;
-    const hashContext = (c.get("hashContext") as HashUrlContext | null) ?? null;
+    const hashContext = c.get("hashContext");
     if (path === "/.json" || path.endsWith(".json")) {
       return handler(c.req.raw, hashContext);
     }

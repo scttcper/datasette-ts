@@ -2,6 +2,7 @@ import { stat } from "node:fs/promises";
 
 import alchemy from "alchemy";
 import { Assets, D1Database, Worker } from "alchemy/cloudflare";
+import type { Bindings } from "alchemy/cloudflare";
 import {
   dumpSqliteForD1,
   loadInspectDataFromFile,
@@ -37,7 +38,7 @@ const staticAssets = await Assets({
   path: "./public",
 });
 
-const bindings: Record<string, unknown> = {
+const bindings: Bindings = {
   DATASETTE_DB: db,
   ASSETS: staticAssets,
   DATASETTE_DB_NAME: databaseName,

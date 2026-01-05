@@ -537,6 +537,7 @@ function IndexView(props: {
   metadata: Metadata | null;
   databases: Array<{
     name: string;
+    urlName: string;
     tablesCount: number;
     tablesAndViewsTruncated: string[];
     tablesAndViewsMore: boolean;
