@@ -23,9 +23,6 @@ await build({
   platform: "node",
   format: "esm",
   target: ["node24"],
-  banner: {
-    js: "#!/usr/bin/env node",
-  },
   external: sharedExternals,
 });
 
