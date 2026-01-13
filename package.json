@@ -1,6 +1,6 @@
 {
   "name": "datasette-ts",
-  "version": "0.0.2",
+  "version": "0.0.10",
   "private": false,
   "type": "module",
   "bin": {

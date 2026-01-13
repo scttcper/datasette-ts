@@ -1,13 +1,17 @@
-#!/usr/bin/env node
 import { runCloudflareDeploy } from "./cli/deploy-cloudflare.js";
 import { runInspectCommand, runServeCommand } from "./cli/serve.js";
 
-try {
-  await main();
-} catch (error) {
+// Keep the event loop alive while async resource work completes.
+const keepAlive = setInterval(() => {}, 1000);
+
+const mainPromise = main();
+mainPromise.catch((error) => {
   console.error(error);
   process.exitCode = 1;
-}
+});
+mainPromise.finally(() => {
+  clearInterval(keepAlive);
+});
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
