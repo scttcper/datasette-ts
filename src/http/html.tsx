@@ -30,6 +30,7 @@ import {
   parseFiltersFromSearchParams,
   parseSearchFromSearchParams,
 } from "./search.js";
+import { Timings, type TimingEntry } from "./timings.js";
 
 function renderPage(
   c: Context,
@@ -225,7 +226,10 @@ export async function handleHtmlRequest(
           403,
         );
       }
-      const row = await fetchRow(client, schema, tableName, rowId);
+      const timings = new Timings();
+      const row = await timings.time("row", () =>
+        fetchRow(client, schema, tableName, rowId),
+      );
       if (!row) {
         return renderPage(c, <ErrorMessage message="Row not found." />, 404);
       }
@@ -249,10 +253,12 @@ export async function handleHtmlRequest(
       );
       const labeledRow =
         (
-          await applyLabelExpansion(
-            client,
-            [row],
-            labelConfig.specs,
+          await timings.time("labels", () =>
+            applyLabelExpansion(
+              client,
+              [row],
+              labelConfig.specs,
+            ),
           )
         )[0] ?? row;
       c.set("headStyle", responsiveTableStyle(rowColumns));
@@ -266,12 +272,14 @@ export async function handleHtmlRequest(
         "alternateJson",
         databaseRowJsonPath(databaseUrlName, tableName, rowId),
       );
-      const foreignKeyTables = await fetchIncomingForeignKeyTables(
-        client,
-        schema,
-        databaseUrlName,
-        tableName,
-        labeledRow,
+      const foreignKeyTables = await timings.time("foreign_keys", () =>
+        fetchIncomingForeignKeyTables(
+          client,
+          schema,
+          databaseUrlName,
+          tableName,
+          labeledRow,
+        ),
       );
       return renderPage(
         c,
@@ -288,6 +296,7 @@ export async function handleHtmlRequest(
           metadata={registry.getTableMetadata(databaseName, tableName)}
           foreignKeyTables={foreignKeyTables}
           labelSpecs={labelConfig.specs}
+          timings={timings.isEmpty() ? undefined : timings.toJSON()}
         />,
       );
     }
@@ -389,7 +398,10 @@ export async function handleHtmlRequest(
     if (typeof next === "number" && Number.isFinite(next)) {
       pageOptions.next = next;
     }
-    const page = await fetchTablePage(client, schema, tableName, pageOptions);
+    const timings = new Timings();
+    const page = await timings.time("rows", () =>
+      fetchTablePage(client, schema, tableName, pageOptions),
+    );
     const labelConfig = resolveLabelExpansion(
       registry,
       schema,
@@ -403,10 +415,12 @@ export async function handleHtmlRequest(
         actor,
       },
     );
-    const labeledRows = await applyLabelExpansion(
-      client,
-      page.rows,
-      labelConfig.specs,
+    const labeledRows = await timings.time("labels", () =>
+      applyLabelExpansion(
+        client,
+        page.rows,
+        labelConfig.specs,
+      ),
     );
     const hasFilters =
       filters.length > 0 ||
@@ -419,11 +433,13 @@ export async function handleHtmlRequest(
         : null;
     const count =
       inspectCount ??
-      (await fetchTableCount(client, schema, tableName, {
-        filters,
-        search,
-        rawWhere,
-      }));
+      (await timings.time("count", () =>
+        fetchTableCount(client, schema, tableName, {
+          filters,
+          search,
+          rawWhere,
+        }),
+      ));
     const rowSummaryForTitle = formatRowSummary({
       count,
       filters,
@@ -445,17 +461,19 @@ export async function handleHtmlRequest(
     const displayColumns =
       table.primaryKeys.length !== 1 ? ["Link", ...page.columns] : page.columns;
     c.set("headStyle", responsiveTableStyle(displayColumns));
-    const facetResults = await computeFacetResults({
-      client,
-      schema,
-      tableName,
-      facetColumns,
-      filters,
-      facetSize: Number.isFinite(facetSize) ? facetSize : 30,
-      baseUrl: url,
-      search,
-      rawWhere,
-    });
+    const facetResults = await timings.time("facets", () =>
+      computeFacetResults({
+        client,
+        schema,
+        tableName,
+        facetColumns,
+        filters,
+        facetSize: Number.isFinite(facetSize) ? facetSize : 30,
+        baseUrl: url,
+        search,
+        rawWhere,
+      }),
+    );
     const allowExecuteSql = auth.allowed(
       "execute-sql",
       { type: "table", database: databaseName, table: tableName },
@@ -526,6 +544,7 @@ export async function handleHtmlRequest(
         rawWhere={rawWhere}
         sort={sort}
         viewSql={viewSql}
+        timings={timings.isEmpty() ? undefined : timings.toJSON()}
       />,
     );
   } finally {
@@ -766,6 +785,7 @@ type TableViewProps = {
   rawWhere: string[];
   sort: ReturnType<typeof resolveSort>;
   viewSql: { sql: string; params: Record<string, string> } | null;
+  timings?: TimingEntry[];
 };
 
 function TableView(props: TableViewProps) {
@@ -815,6 +835,7 @@ function TableView(props: TableViewProps) {
         },
       ]}
       title={pageTitle}
+      timings={props.timings}
     >
       <div
         class="page-header"
@@ -1214,6 +1235,7 @@ type RowViewProps = {
     link: string;
   }[];
   labelSpecs: ReturnType<typeof resolveLabelExpansion>["specs"];
+  timings?: TimingEntry[];
 };
 
 function RowView(props: RowViewProps) {
@@ -1240,6 +1262,7 @@ function RowView(props: RowViewProps) {
         },
       ]}
       title={`${props.databaseName}: ${props.tableName}`}
+      timings={props.timings}
     >
       <div
         class="page-header"
@@ -1348,6 +1371,7 @@ async function renderCannedQuery(
   const sql = canned.sql;
   const client = await registry.openClient(databaseName);
   try {
+    const timings = new Timings();
     const params = collectQueryParams(c.req.url);
     const namedParams = extractNamedParams(sql);
     const exportParams = buildQueryExportParams({ params });
@@ -1362,7 +1386,9 @@ async function renderCannedQuery(
     let result: Awaited<ReturnType<typeof executeSelectQuery>> | null = null;
     let error: string | null = null;
     try {
-      result = await executeSelectQuery({ client, sql, params });
+      result = await timings.time("sql", () =>
+        executeSelectQuery({ client, sql, params }),
+      );
     } catch (err) {
       error = err instanceof Error ? err.message : String(err);
     }
@@ -1375,6 +1401,7 @@ async function renderCannedQuery(
           { label: queryName, href: databaseQueryPathName(databaseUrlName, queryName) },
         ]}
         title={canned.title ?? queryName}
+        timings={timings.isEmpty() ? undefined : timings.toJSON()}
       >
         <div class="page-header">
           <h1>{canned.title ?? queryName}</h1>
@@ -1511,6 +1538,7 @@ async function renderQueryEditor(
   const showHideLink = `${showHideUrl.pathname}${showHideUrl.search}${showHideUrl.hash}`;
   const client = await registry.openClient(databaseName);
   try {
+    const timings = new Timings();
     const params = collectQueryParams(c.req.url);
     const namedParams = extractNamedParams(sql);
     const schema = await registry.getSchema(databaseName);
@@ -1531,7 +1559,9 @@ async function renderQueryEditor(
     let error: string | null = null;
     if (sql.trim()) {
       try {
-        result = await executeSelectQuery({ client, sql, params });
+        result = await timings.time("sql", () =>
+          executeSelectQuery({ client, sql, params }),
+        );
       } catch (err) {
         error = err instanceof Error ? err.message : String(err);
       }
@@ -1544,6 +1574,7 @@ async function renderQueryEditor(
           { label: databaseName, href: databasePath(databaseUrlName) },
         ]}
         title="SQL"
+        timings={timings.isEmpty() ? undefined : timings.toJSON()}
       >
         <div
           class="page-header"
@@ -2438,7 +2469,10 @@ function PageShell(props: {
   title: string;
   crumbs: Crumb[];
   children: unknown;
+  timings?: TimingEntry[];
 }) {
+  const timingEntries = props.timings ?? [];
+  const timingSummary = buildTimingSummary(timingEntries);
   return (
     <Fragment>
       <div class="not-footer">
@@ -2459,10 +2493,31 @@ function PageShell(props: {
         </section>
       </div>
       <footer class="ft">
-        <p>datasette-ts</p>
+        <p>
+          datasette-ts
+          {timingSummary ? ` · ${timingSummary}` : ""}
+        </p>
       </footer>
     </Fragment>
   );
+}
+
+function buildTimingSummary(entries: TimingEntry[]): string | null {
+  if (entries.length === 0) {
+    return null;
+  }
+  const total = entries.reduce((sum, entry) => sum + entry.time_ms, 0);
+  return `Queries took ${formatTimingMs(total)}`;
+}
+
+function formatTimingMs(value: number): string {
+  if (value < 1) {
+    return `${value.toFixed(3)}ms`;
+  }
+  if (value < 1000) {
+    return `${value.toFixed(1)}ms`;
+  }
+  return `${(value / 1000).toFixed(2)}s`;
 }
 
 function collectQueryParams(url: string): Record<string, string | null> {

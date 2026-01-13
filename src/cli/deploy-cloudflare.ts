@@ -29,7 +29,7 @@ export async function runCloudflareDeploy(args: string[]): Promise<void> {
   const options = parseDeployArgs(args);
   await assertFileExists(options.dbFile, "SQLite database");
 
-  const packageRoot = resolvePackageRoot();
+  const packageRoot = await resolvePackageRoot();
   const workerEntrypoint = await resolveWorkerEntrypoint(packageRoot);
   const assetsPath = join(packageRoot, "public");
   await assertFileExists(assetsPath, "assets directory");
@@ -246,9 +246,19 @@ function parseBooleanFlag(value: string | undefined, defaultValue: boolean): boo
   return defaultValue;
 }
 
-function resolvePackageRoot(): string {
-  const moduleDir = dirname(fileURLToPath(import.meta.url));
-  return resolve(moduleDir, "..", "..");
+async function resolvePackageRoot(): Promise<string> {
+  let current = dirname(fileURLToPath(import.meta.url));
+  for (let depth = 0; depth < 6; depth += 1) {
+    if (await fileExists(join(current, "package.json"))) {
+      return current;
+    }
+    const parent = dirname(current);
+    if (parent === current) {
+      break;
+    }
+    current = parent;
+  }
+  return resolve(dirname(fileURLToPath(import.meta.url)), "..");
 }
 
 async function resolveWorkerEntrypoint(packageRoot: string): Promise<string> {

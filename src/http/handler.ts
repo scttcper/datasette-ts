@@ -12,6 +12,7 @@ import type { DatabaseSchema } from "../db/introspection.js";
 import { applyLabelExpansion, resolveLabelExpansion } from "../core/labels.js";
 import type { HashUrlContext } from "./hash-urls.js";
 import { resolveDatabaseUrlName } from "./hash-urls.js";
+import { Timings } from "./timings.js";
 
 export type ApiHandler = (
   request: Request,
@@ -134,14 +135,17 @@ export function createApiHandler(registry: DatabaseRegistry, auth: AuthManager):
             { status: 403 },
           );
         }
-        const row = await fetchRow(client, schema, tableName, rowId);
+        const timings = new Timings();
+        const row = await timings.time("row", () =>
+          fetchRow(client, schema, tableName, rowId),
+        );
         if (!row) {
           return jsonResponse(
             { ok: false, error: "Row not found" },
             { status: 404 },
           );
         }
-        return jsonResponse({ ok: true, rows: [row] });
+        return jsonResponse({ ok: true, rows: [row], timings: timings.toJSON() });
       }
 
       const shapeParam = url.searchParams.get("_shape");
@@ -218,7 +222,10 @@ export function createApiHandler(registry: DatabaseRegistry, auth: AuthManager):
       if (typeof next === "number" && Number.isFinite(next)) {
         pageOptions.next = next;
       }
-      const page = await fetchTablePage(client, schema, tableName, pageOptions);
+      const timings = new Timings();
+      const page = await timings.time("rows", () =>
+        fetchTablePage(client, schema, tableName, pageOptions),
+      );
       const labelConfig = resolveLabelExpansion(
         registry,
         schema,
@@ -232,10 +239,8 @@ export function createApiHandler(registry: DatabaseRegistry, auth: AuthManager):
           actor,
         },
       );
-      const labeledRows = await applyLabelExpansion(
-        client,
-        page.rows,
-        labelConfig.specs,
+      const labeledRows = await timings.time("labels", () =>
+        applyLabelExpansion(client, page.rows, labelConfig.specs),
       );
       const rows = applyJsonColumns(labeledRows, jsonColumns);
       const { body, isWrapped } = applyShape({
@@ -244,17 +249,19 @@ export function createApiHandler(registry: DatabaseRegistry, auth: AuthManager):
         shape,
         primaryKeys: table.primaryKeys,
       });
-      const facetResults = await computeFacetResults({
-        client,
-        schema,
-        tableName,
-        facetColumns,
-        filters,
-        facetSize: Number.isFinite(facetSize) ? facetSize : 30,
-        baseUrl: url,
-        search,
-        rawWhere,
-      });
+      const facetResults = await timings.time("facets", () =>
+        computeFacetResults({
+          client,
+          schema,
+          tableName,
+          facetColumns,
+          filters,
+          facetSize: Number.isFinite(facetSize) ? facetSize : 30,
+          baseUrl: url,
+          search,
+          rawWhere,
+        }),
+      );
 
       if (nl && shape === "array" && Array.isArray(body)) {
         const text =
@@ -280,6 +287,9 @@ export function createApiHandler(registry: DatabaseRegistry, auth: AuthManager):
         };
         if (facetResults) {
           payload.facet_results = facetResults;
+        }
+        if (!timings.isEmpty()) {
+          payload.timings = timings.toJSON();
         }
         return jsonResponse(payload);
       }
@@ -393,7 +403,10 @@ async function handleQueryJson(
   }
   const client = await registry.openClient(databaseName);
   try {
-    const result = await executeSelectQuery({ client, sql, params });
+    const timings = new Timings();
+    const result = await timings.time("sql", () =>
+      executeSelectQuery({ client, sql, params }),
+    );
     return jsonResponse({
       ok: true,
       rows: result.rows,
@@ -402,6 +415,7 @@ async function handleQueryJson(
         sql: result.sql,
         params: result.params,
       },
+      timings: timings.toJSON(),
     });
   } catch (error) {
     return jsonResponse(
@@ -448,11 +462,14 @@ async function handleCannedQueryJson(
   }
   const client = await registry.openClient(databaseName);
   try {
-    const result = await executeSelectQuery({
-      client,
-      sql: canned.sql,
-      params,
-    });
+    const timings = new Timings();
+    const result = await timings.time("sql", () =>
+      executeSelectQuery({
+        client,
+        sql: canned.sql,
+        params,
+      }),
+    );
     return jsonResponse({
       ok: true,
       rows: result.rows,
@@ -461,6 +478,7 @@ async function handleCannedQueryJson(
         sql: result.sql,
         params: result.params,
       },
+      timings: timings.toJSON(),
       title: canned.title ?? queryName,
       description: canned.description ?? null,
       description_html: canned.description_html ?? null,

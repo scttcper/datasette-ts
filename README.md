@@ -59,6 +59,27 @@ datasette-ts inspect --help
 datasette-ts deploy cloudflare --help
 ```
 
+## Build
+
+```bash
+npm run build
+```
+
+Build outputs:
+- `dist/cli.js` (Node CLI entrypoint)
+- `dist/worker.js` (Cloudflare Worker entrypoint)
+
+The deploy command prefers `dist/worker.js` when present, so the published package ships a ready-to-bundle worker.
+
+## Publish
+
+```bash
+npm version <patch|minor|major>
+npm run build
+npm pack
+npm publish
+```
+
 ## Status
 
 - Works: local serve, inspect data export, Cloudflare Workers deploy via Alchemy.
