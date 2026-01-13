@@ -137,6 +137,7 @@ export async function runCloudflareDeploy(args: string[]): Promise<void> {
 
   logStep("Deploying worker");
   const worker = await Worker(`worker-${options.workerName}`, {
+    name: options.workerName,
     entrypoint: finalWorkerEntrypoint,
     compatibilityFlags: ["nodejs_compat"],
     bundle: {
