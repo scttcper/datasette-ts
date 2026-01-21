@@ -1,3 +1,5 @@
+import { fileURLToPath } from "node:url";
+
 import { serve } from "@hono/node-server";
 
 import { createApp } from "./app.js";
@@ -15,7 +17,7 @@ type NodeServerOptions = {
 
 export function startNodeServer(options: NodeServerOptions) {
   const { registry, auth, port = 8001, hostname = "127.0.0.1" } = options;
-  const assetsRoot = new URL("../../public", import.meta.url).pathname;
+  const assetsRoot = fileURLToPath(new URL("../../public", import.meta.url));
   const assets = createNodeAssetLoader(assetsRoot);
   const appCssHash = computeAppCssHash(assetsRoot);
   const app = createApp(registry, assets, auth, { appCssHash });
