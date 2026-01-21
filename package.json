@@ -1,6 +1,6 @@
 {
   "name": "datasette-ts",
-  "version": "0.0.11",
+  "version": "0.0.12",
   "private": false,
   "type": "module",
   "bin": {
@@ -24,8 +24,8 @@
     "alchemy": "^0.83.1"
   },
   "devDependencies": {
-    "@hono/node-server": "^1.19.8",
-    "@types/node": "^25.0.7",
+    "@hono/node-server": "^1.19.9",
+    "@types/node": "^25.0.9",
     "drizzle-orm": "^0.45.1",
     "esbuild": "^0.27.2",
     "hono": "^4.11.4",
