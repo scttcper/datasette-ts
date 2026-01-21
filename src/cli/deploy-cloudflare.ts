@@ -1,6 +1,7 @@
 import { mkdir, stat, writeFile } from "node:fs/promises";
 import { dirname, extname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 
 import alchemy from "alchemy";
 import { Assets, D1Database, Worker } from "alchemy/cloudflare";
@@ -43,25 +44,14 @@ export async function runCloudflareDeploy(args: string[]): Promise<void> {
   const assetsPath = join(packageRoot, "public");
   await assertFileExists(assetsPath, "assets directory");
 
-  let importFile: string;
-  try {
-    logStep("Exporting SQLite for D1 import");
-    importFile = await dumpSqliteForD1({
-      dbFile: options.dbFile,
-      outputDir: options.importsDir,
-      outputName: options.d1Name,
-      log: logStep,
-      progressIntervalMs: 5000,
-    });
-    logStep(`D1 import file: ${importFile}`);
-  } catch (error) {
-    if (isSqliteCliMissing(error)) {
-      throw new Error(
-        "sqlite3 is required to export your database. Install sqlite3 and retry.",
-      );
-    }
-    throw error;
-  }
+  logStep("Exporting SQLite for D1 import");
+  const importFile = await dumpSqliteForD1({
+    dbFile: options.dbFile,
+    outputDir: options.importsDir,
+    outputName: options.d1Name,
+    log: logStep,
+  });
+  logStep(`D1 import file: ${importFile}`);
 
   logStep("Loading schema");
   const schema = await loadSchemaFromFile(options.dbFile);
@@ -155,111 +145,49 @@ export async function runCloudflareDeploy(args: string[]): Promise<void> {
 }
 
 function parseDeployArgs(args: string[]): DeployOptions {
-  const positional: string[] = [];
-  let dbFile: string | undefined;
-  let dbName: string | undefined;
-  let workerName: string | undefined;
-  let d1Name: string | undefined;
-  let profile: string | undefined;
-  let precomputeInspect = true;
-  let importsDir: string | undefined;
+  const { values, positionals } = parseArgs({
+    args,
+    allowPositionals: true,
+    strict: false,
+    options: {
+      name: { type: "string", short: "n" },
+      worker: { type: "string" },
+      d1: { type: "string" },
+      "db-name": { type: "string" },
+      profile: { type: "string", short: "p" },
+      "imports-dir": { type: "string" },
+      "precompute-inspect": { type: "boolean", default: true },
+      "no-precompute-inspect": { type: "boolean" },
+    },
+  });
 
-  for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index];
-    if (!arg) {
-      continue;
-    }
-    if (arg === "--precompute-inspect") {
-      precomputeInspect = true;
-      continue;
-    }
-    if (arg === "--no-precompute-inspect") {
-      precomputeInspect = false;
-      continue;
-    }
-    const parsedArg = parseNamedArg(arg, args[index + 1]);
-    if (!parsedArg) {
-      positional.push(arg);
-      continue;
-    }
-    const { key, value } = parsedArg;
-    switch (key) {
-      case "db":
-      case "db-file":
-        dbFile = value ?? dbFile;
-        if (!arg.includes("=")) {
-          index += 1;
-        }
-        break;
-      case "db-name":
-        dbName = value ?? dbName;
-        if (!arg.includes("=")) {
-          index += 1;
-        }
-        break;
-      case "worker":
-        workerName = value ?? workerName;
-        if (!arg.includes("=")) {
-          index += 1;
-        }
-        break;
-      case "d1":
-        d1Name = value ?? d1Name;
-        if (!arg.includes("=")) {
-          index += 1;
-        }
-        break;
-      case "profile":
-        profile = value ?? profile;
-        if (!arg.includes("=")) {
-          index += 1;
-        }
-        break;
-      case "imports-dir":
-        importsDir = value ?? importsDir;
-        if (!arg.includes("=")) {
-          index += 1;
-        }
-        break;
-      case "precompute-inspect":
-        precomputeInspect = parseBooleanFlag(value, true);
-        if (!arg.includes("=")) {
-          index += 1;
-        }
-        break;
-      default:
-        break;
-    }
-  }
-
-  if (!dbFile && positional.length > 0) {
-    dbFile = positional[0];
-  }
+  const dbFile = positionals[0];
   if (!dbFile) {
-    throw new Error("Missing SQLite database path.");
+    throw new Error("Missing SQLite database path.\n\nUsage: datasette-ts deploy cloudflare <db-file> [--name <name>]");
   }
 
   const resolvedDbFile = resolve(dbFile);
-  const derivedDbName = deriveName(resolvedDbFile);
-  const derivedResourceName = normalizeResourceName(derivedDbName);
+  const derivedName = deriveNameFromPath(resolvedDbFile);
+  const normalizedName = normalizeResourceName(values.name ?? derivedName);
 
-  const resolvedImportsDir = resolve(importsDir ?? DEFAULT_IMPORTS_DIR);
+  const precomputeInspect = values["no-precompute-inspect"] ? false : values["precompute-inspect"] !== false;
 
   return {
     dbFile: resolvedDbFile,
-    dbName: dbName ?? derivedDbName,
-    workerName: workerName ?? derivedResourceName,
-    d1Name: d1Name ?? derivedResourceName,
-    profile,
+    dbName: (values["db-name"] as string) ?? values.name ?? derivedName,
+    workerName: (values.worker as string) ?? normalizedName,
+    d1Name: (values.d1 as string) ?? normalizedName,
+    profile: values.profile as string | undefined,
     precomputeInspect,
-    importsDir: resolvedImportsDir,
+    importsDir: resolve((values["imports-dir"] as string) ?? DEFAULT_IMPORTS_DIR),
   };
 }
 
-function deriveName(path: string): string {
-  const base = path.split(/[\\/]/).pop() ?? path;
-  const name = base.replace(new RegExp(`${escapeRegex(extname(base))}$`), "");
-  return name === "" ? "db" : name;
+function deriveNameFromPath(filePath: string): string {
+  const base = filePath.split(/[\\/]/).pop() ?? filePath;
+  const ext = extname(base);
+  const name = ext ? base.slice(0, -ext.length) : base;
+  return name || "db";
 }
 
 function normalizeResourceName(name: string): string {
@@ -269,42 +197,7 @@ function normalizeResourceName(name: string): string {
     .replace(/[^a-z0-9-]+/g, "-")
     .replace(/-+/g, "-")
     .replace(/^-|-$/g, "");
-  return normalized === "" ? "db" : normalized;
-}
-
-function escapeRegex(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function parseNamedArg(
-  arg: string,
-  nextValue?: string,
-): { key: string; value: string | undefined } | null {
-  if (!arg.startsWith("--")) {
-    return null;
-  }
-  const [key, value] = arg.slice(2).split("=");
-  if (!key) {
-    return null;
-  }
-  if (value !== undefined) {
-    return { key, value };
-  }
-  return { key, value: nextValue };
-}
-
-function parseBooleanFlag(value: string | undefined, defaultValue: boolean): boolean {
-  if (value == null) {
-    return defaultValue;
-  }
-  const normalized = value.trim().toLowerCase();
-  if (["0", "false", "no", "off"].includes(normalized)) {
-    return false;
-  }
-  if (["1", "true", "yes", "on"].includes(normalized)) {
-    return true;
-  }
-  return defaultValue;
+  return normalized || "db";
 }
 
 async function resolvePackageRoot(): Promise<string> {
@@ -345,13 +238,6 @@ async function assertFileExists(path: string, label: string): Promise<void> {
   } catch {
     throw new Error(`${label} not found: ${path}`);
   }
-}
-
-function isSqliteCliMissing(error: unknown): boolean {
-  if (!error || typeof error !== "object") {
-    return false;
-  }
-  return "code" in error && (error as { code?: string }).code === "ENOENT";
 }
 
 function logStep(message: string): void {

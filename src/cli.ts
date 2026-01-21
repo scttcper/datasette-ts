@@ -145,13 +145,17 @@ Options:
 function printDeployHelp(): void {
   console.log(`datasette-ts deploy cloudflare <db-file> [options]
 
+Examples:
+  datasette-ts deploy cloudflare ./data.db
+  datasette-ts deploy cloudflare ./data.db --name my-app
+
 Options:
-  --db, --db-file <file>  SQLite database file (positional works too)
-  --db-name <name>        Datasette database name (default: sqlite basename)
-  --worker <name>         Worker name (default: sqlite basename)
-  --d1 <name>             D1 database name (default: sqlite basename)
-  --profile <name>        Alchemy/Cloudflare profile to use
-  --imports-dir <dir>     Output directory for D1 import SQL
-  --precompute-inspect    Precompute inspect data (default)
-  --no-precompute-inspect Disable inspect precompute`);
+  -n, --name <name>       Name for worker and D1 database (default: db filename)
+  -p, --profile <name>    Cloudflare profile to use
+
+Advanced:
+  --worker <name>         Override worker name
+  --d1 <name>             Override D1 database name
+  --db-name <name>        Override Datasette display name
+  --no-precompute-inspect Skip precomputing inspect data`);
 }

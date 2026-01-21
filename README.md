@@ -24,31 +24,29 @@ Open `http://127.0.0.1:8001`.
 datasette-ts inspect ./my.db --inspect-file inspect-data.json
 ```
 
-## Deploy to Cloudflare (Alchemy)
+## Deploy to Cloudflare
 
-Prereqs:
-- `sqlite3` available on your PATH
-- Alchemy configured and logged in (`alchemy configure`, `alchemy login`)
-
-Basic deploy (worker/D1 names default to the SQLite basename):
+First, set up Alchemy ([docs](https://alchemy.run/getting-started)):
 
 ```bash
+npx alchemy configure
+npx alchemy login
+```
+
+Then deploy:
+
+```bash
+# Deploy with name derived from filename
 datasette-ts deploy cloudflare ./my.db
+
+# Deploy with explicit name
+datasette-ts deploy cloudflare ./my.db --name my-app
+
+# Deploy with a specific Alchemy profile
+datasette-ts deploy cloudflare ./my.db --name my-app --profile prod
 ```
 
-Explicit names + profile:
-
-```bash
-datasette-ts deploy cloudflare ./my.db \
-  --worker my-datasette \
-  --d1 my-datasette-db \
-  --db-name mydb \
-  --profile prod
-```
-
-Notes:
-- The CLI generates a D1 import SQL file at `.datasette-ts/imports/<db-name>.sql`.
-- Use `--no-precompute-inspect` if you want to skip inspect metadata generation.
+This creates a Cloudflare Worker and D1 database with your data.
 
 ## CLI help
 
