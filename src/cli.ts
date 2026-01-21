@@ -1,33 +1,47 @@
+import { parseArgs } from "node:util";
+
 import { runCloudflareDeploy } from "./cli/deploy-cloudflare.js";
 import { runInspectCommand, runServeCommand } from "./cli/serve.js";
-
-// Keep the event loop alive while async resource work completes.
-const keepAlive = setInterval(() => {}, 1000);
 
 const mainPromise = main();
 mainPromise.catch((error) => {
   console.error(error);
   process.exitCode = 1;
 });
-mainPromise.finally(() => {
-  clearInterval(keepAlive);
-});
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
-  const [command, subcommand] = args;
+  const parsed = parseArgs({
+    args,
+    allowPositionals: true,
+    strict: false,
+    options: {
+      help: { type: "boolean", short: "h" },
+    },
+    tokens: true,
+  });
+  const [command, subcommand] = parsed.positionals;
+  const positionalIndices = (parsed.tokens ?? [])
+    .filter((token) => token.kind === "positional")
+    .map((token) => token.index)
+    .sort((a, b) => a - b);
 
-  const helpFlag = args.includes("--help") || args.includes("-h");
-
-  if (!command || command === "serve" || command.startsWith("-")) {
-    if (!command || command.startsWith("-")) {
-      if (helpFlag) {
-        printHelp();
-        return;
-      }
+  if (!command) {
+    if (parsed.values.help) {
+      printHelp();
+      return;
     }
-    const serveArgs = command === "serve" ? args.slice(1) : args;
-    if (serveArgs.includes("--help") || serveArgs.includes("-h")) {
+    if (hasHelpFlag(args)) {
+      printServeHelp();
+      return;
+    }
+    await runServeCommand(args);
+    return;
+  }
+
+  if (command === "serve") {
+    const serveArgs = dropPositionals(args, positionalIndices, 1);
+    if (hasHelpFlag(serveArgs)) {
       printServeHelp();
       return;
     }
@@ -36,8 +50,8 @@ async function main(): Promise<void> {
   }
 
   if (command === "inspect") {
-    const inspectArgs = args.slice(1);
-    if (inspectArgs.includes("--help") || inspectArgs.includes("-h")) {
+    const inspectArgs = dropPositionals(args, positionalIndices, 1);
+    if (hasHelpFlag(inspectArgs)) {
       printInspectHelp();
       return;
     }
@@ -51,8 +65,8 @@ async function main(): Promise<void> {
       process.exitCode = 1;
       return;
     }
-    const deployArgs = args.slice(2);
-    if (deployArgs.includes("--help") || deployArgs.includes("-h")) {
+    const deployArgs = dropPositionals(args, positionalIndices, 2);
+    if (hasHelpFlag(deployArgs)) {
       printDeployHelp();
       return;
     }
@@ -60,7 +74,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  if (command === "help" || command === "--help" || command === "-h") {
+  if (command === "help") {
     printHelp();
     return;
   }
@@ -68,6 +82,33 @@ async function main(): Promise<void> {
   console.error(`Unknown command: ${command}`);
   printHelp();
   process.exitCode = 1;
+}
+
+function dropPositionals(
+  args: string[],
+  positionalIndices: number[],
+  count: number,
+): string[] {
+  if (count <= 0) {
+    return args.slice();
+  }
+  const remove = new Set(positionalIndices.slice(0, count));
+  if (remove.size === 0) {
+    return args.slice();
+  }
+  return args.filter((_, index) => !remove.has(index));
+}
+
+function hasHelpFlag(args: string[]): boolean {
+  const parsed = parseArgs({
+    args,
+    allowPositionals: true,
+    strict: false,
+    options: {
+      help: { type: "boolean", short: "h" },
+    },
+  });
+  return parsed.values.help === true;
 }
 
 function printHelp(): void {
