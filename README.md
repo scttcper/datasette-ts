@@ -59,7 +59,7 @@ datasette-ts deploy cloudflare --help
 
 ## HTTP caching
 
-Datasette TS defaults to `Cache-Control: max-age=5` on all responses. You can
+Defaults to `Cache-Control: max-age=5` on all responses. You can
 override this default using a setting, or per-request using the `_ttl` query
 string parameter:
 
@@ -77,7 +77,7 @@ curl "http://127.0.0.1:8001/?_ttl=120"
 
 ## Robots.txt
 
-Datasette TS can serve a robots.txt that blocks crawlers by default. Configure it
+Serve a robots.txt that blocks crawlers by default. Configure it
 via metadata:
 
 ```json
