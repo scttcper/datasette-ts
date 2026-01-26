@@ -153,6 +153,7 @@ Examples:
 Options:
   -n, --name <name>       Name for worker and D1 database (default: db filename)
   -p, --profile <name>    Cloudflare profile to use
+  --metadata <file>       Metadata file (datasette.yaml/json)
 
 Advanced:
   --worker <name>         Override worker name

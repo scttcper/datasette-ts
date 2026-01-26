@@ -44,6 +44,9 @@ datasette-ts deploy cloudflare ./my.db --name my-app
 
 # Deploy with a specific Alchemy profile
 datasette-ts deploy cloudflare ./my.db --name my-app --profile prod
+
+# Deploy with metadata (robots settings, cache settings, etc.)
+datasette-ts deploy cloudflare ./my.db --metadata datasette.yml
 ```
 
 This creates a Cloudflare Worker and D1 database with your data.

@@ -13,6 +13,7 @@ import {
   loadSchemaFromFile,
   // @ts-expect-error missing types
 } from "../../scripts/cloudflare-deploy-helpers.mjs";
+import { loadMetadata } from "../core/metadata.js";
 
 type DeployOptions = {
   dbFile: string;
@@ -22,6 +23,7 @@ type DeployOptions = {
   profile?: string;
   precomputeInspect: boolean;
   importsDir: string;
+  metadataFile?: string;
 };
 
 const DEFAULT_IMPORTS_DIR = ".datasette-ts/imports";
@@ -61,6 +63,12 @@ export async function runCloudflareDeploy(args: string[]): Promise<void> {
     inspectData = await loadInspectDataFromFile(options.dbFile, options.dbName);
   }
 
+  let metadata = null;
+  if (options.metadataFile) {
+    logStep("Loading metadata");
+    metadata = await loadMetadata(options.metadataFile);
+  }
+
   const schemaJson = JSON.stringify({ [options.dbName]: schema });
   const schemaSize = byteLength(schemaJson);
   let schemaBinding: string | null = null;
@@ -86,16 +94,31 @@ export async function runCloudflareDeploy(args: string[]): Promise<void> {
     }
   }
 
+  let metadataJson: string | null = null;
+  let metadataBinding: string | null = null;
+  let embedMetadata = false;
+  if (metadata) {
+    metadataJson = JSON.stringify(metadata);
+    const metadataSize = byteLength(metadataJson);
+    if (metadataSize <= MAX_TEXT_BINDING_BYTES) {
+      metadataBinding = metadataJson;
+    } else {
+      embedMetadata = true;
+      logStep(`Metadata is ${formatBytes(metadataSize)}; embedding in worker bundle.`);
+    }
+  }
+
   logStep("Initializing Alchemy app");
   const app = await alchemy(options.workerName);
 
   let finalWorkerEntrypoint = workerEntrypoint;
-  if (embedSchema || embedInspect) {
+  if (embedSchema || embedInspect || embedMetadata) {
     finalWorkerEntrypoint = await createEmbeddedWorkerEntrypoint({
       baseEntrypoint: workerEntrypoint,
       outputDir: options.importsDir,
       schemaJson: embedSchema ? schemaJson : null,
       inspectJson: embedInspect ? inspectJson : null,
+      metadataJson: embedMetadata ? metadataJson : null,
       log: logStep,
     });
   }
@@ -123,6 +146,9 @@ export async function runCloudflareDeploy(args: string[]): Promise<void> {
   }
   if (inspectBinding) {
     bindings.DATASETTE_INSPECT_DATA = inspectBinding;
+  }
+  if (metadataBinding) {
+    bindings.DATASETTE_METADATA = metadataBinding;
   }
 
   logStep("Deploying worker");
@@ -156,6 +182,7 @@ function parseDeployArgs(args: string[]): DeployOptions {
       "db-name": { type: "string" },
       profile: { type: "string", short: "p" },
       "imports-dir": { type: "string" },
+      metadata: { type: "string" },
       "precompute-inspect": { type: "boolean", default: true },
       "no-precompute-inspect": { type: "boolean" },
     },
@@ -180,6 +207,7 @@ function parseDeployArgs(args: string[]): DeployOptions {
     profile: values.profile as string | undefined,
     precomputeInspect,
     importsDir: resolve((values["imports-dir"] as string) ?? DEFAULT_IMPORTS_DIR),
+    metadataFile: values.metadata as string | undefined,
   };
 }
 
@@ -279,6 +307,7 @@ type EmbeddedWorkerOptions = {
   outputDir: string;
   schemaJson: string | null;
   inspectJson: string | null;
+  metadataJson: string | null;
   log: (message: string) => void;
 };
 
@@ -294,19 +323,22 @@ async function createEmbeddedWorkerEntrypoint(
     : `./${relativeEntrypoint}`;
   const schemaLiteral = options.schemaJson ? JSON.stringify(options.schemaJson) : "null";
   const inspectLiteral = options.inspectJson ? JSON.stringify(options.inspectJson) : "null";
+  const metadataLiteral = options.metadataJson ? JSON.stringify(options.metadataJson) : "null";
   const contents = [
     `import worker from ${JSON.stringify(entrypointImport)};`,
     `const EMBEDDED_SCHEMA = ${schemaLiteral};`,
     `const EMBEDDED_INSPECT = ${inspectLiteral};`,
+    `const EMBEDDED_METADATA = ${metadataLiteral};`,
     "",
     "export default {",
     "  fetch(request, env, ctx) {",
     "    let nextEnv = env;",
-    "    if (EMBEDDED_SCHEMA || EMBEDDED_INSPECT) {",
+    "    if (EMBEDDED_SCHEMA || EMBEDDED_INSPECT || EMBEDDED_METADATA) {",
     "      nextEnv = {",
     "        ...env,",
     "        ...(EMBEDDED_SCHEMA ? { DATASETTE_SCHEMA: EMBEDDED_SCHEMA } : {}),",
     "        ...(EMBEDDED_INSPECT ? { DATASETTE_INSPECT_DATA: EMBEDDED_INSPECT } : {}),",
+    "        ...(EMBEDDED_METADATA ? { DATASETTE_METADATA: EMBEDDED_METADATA } : {}),",
     "      };",
     "    }",
     "    return worker.fetch(request, nextEnv, ctx);",

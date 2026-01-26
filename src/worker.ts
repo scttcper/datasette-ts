@@ -10,6 +10,7 @@ type Env = {
   DATASETTE_SCHEMA?: string;
   DATASETTE_INSPECT_DATA?: string;
   DATASETTE_HASH_URLS?: string;
+  DATASETTE_METADATA?: string;
 };
 
 let cachedApp: ReturnType<typeof createApp> | null = null;
@@ -36,6 +37,7 @@ export default {
       const databaseName = env.DATASETTE_DB_NAME ?? "db";
       const schemaOverrides = parseSchemaOverrides(env.DATASETTE_SCHEMA);
       const inspectData = parseInspectData(env.DATASETTE_INSPECT_DATA);
+      const metadata = parseMetadata(env.DATASETTE_METADATA);
       const registry = new DatabaseRegistry(
         [
           {
@@ -44,7 +46,7 @@ export default {
             d1: env.DATASETTE_DB,
           },
         ],
-        undefined,
+        metadata,
         inspectData,
         schemaOverrides,
       );
@@ -99,6 +101,17 @@ function parseBooleanEnv(value: string | undefined, fallback: boolean): boolean 
     return fallback;
   }
   return ["1", "true", "on", "yes"].includes(value.toLowerCase());
+}
+
+function parseMetadata(raw?: string): Record<string, unknown> | null {
+  if (!raw) {
+    return null;
+  }
+  try {
+    return JSON.parse(raw) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
 }
 
 async function computeAppCssHash(env: Env, requestUrl: URL): Promise<string | null> {
