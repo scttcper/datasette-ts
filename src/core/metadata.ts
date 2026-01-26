@@ -13,6 +13,18 @@ export type Metadata = {
   about?: string;
   about_url?: string;
   databases?: Record<string, DatabaseMetadata>;
+  plugins?: PluginsMetadata;
+};
+
+export type PluginsMetadata = {
+  "datasette-block-robots"?: DatasetteBlockRobotsConfig;
+  [key: string]: unknown;
+};
+
+export type DatasetteBlockRobotsConfig = {
+  allow_only_index?: boolean;
+  disallow?: string[];
+  literal?: string;
 };
 
 export type DatabaseMetadata = {

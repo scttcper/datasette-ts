@@ -11,6 +11,7 @@ import { DEFAULT_ACTIONS } from "../core/auth.js";
 import type { AuthManager } from "../core/auth.js";
 import { resolveHashUrlContext } from "../http/hash-urls.js";
 import type { HashUrlContext } from "../http/hash-urls.js";
+import { buildRobotsTxt } from "../http/robots.js";
 
 type AppVariables = {
   hashContext: HashUrlContext | null;
@@ -175,6 +176,17 @@ export function createApp(
       allowed: auth.allowed(action, { type: "instance" }, actor),
     }));
     return c.json({ actor, permissions });
+  });
+
+  app.get("/robots.txt", async (c) => {
+    const hashContext = c.get("hashContext");
+    const body = await buildRobotsTxt(
+      registry,
+      hashContext,
+      registry.getMetadata(),
+      c.req.raw,
+    );
+    return c.text(body, 200, { "content-type": "text/plain; charset=utf-8" });
   });
 
   app.all("*", async (c) => {
