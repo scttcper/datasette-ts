@@ -71,12 +71,35 @@ string parameter:
 datasette-ts serve ./my.db --setting default_cache_ttl 60
 
 # Override cache behavior for a single request
-curl "http://127.0.0.1:8001/_ttl=0"
+curl "http://127.0.0.1:8001/?_ttl=0"
 curl "http://127.0.0.1:8001/?_ttl=120"
+```
+
+You can also set `default_cache_ttl` via metadata:
+
+```yaml
+settings:
+  default_cache_ttl: 60
 ```
 
 - `default_cache_ttl` of `0` disables caching by sending `Cache-Control: no-store`.
 - `_ttl=0` disables caching for that request; `_ttl=<seconds>` sets `max-age`.
+
+## Hashed URLs
+
+Hashed URLs include a content hash in the database path (e.g. `/mydb-abc1234/table`),
+enabling long-lived immutable caching. When enabled, responses include
+`Cache-Control: public, max-age=31536000, immutable`.
+
+Enable via metadata:
+
+```yaml
+settings:
+  hash_urls: true
+```
+
+Or per-request with `?_hash=1`. Cloudflare Workers enable hashed URLs by default
+(set `DATASETTE_HASH_URLS=0` to disable).
 
 ## Robots.txt
 

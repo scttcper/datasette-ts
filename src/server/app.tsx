@@ -224,7 +224,7 @@ function parseTtlOverride(value: string | null): string | null {
   if (ttl === 0) {
     return "no-store";
   }
-  return `max-age=${Math.floor(ttl)}`;
+  return `public, max-age=${Math.floor(ttl)}`;
 }
 
 function resolveDefaultCacheTtl(
@@ -238,5 +238,5 @@ function resolveDefaultCacheTtl(
   if (ttl === 0) {
     return "no-store";
   }
-  return `max-age=${Math.floor(ttl)}`;
+  return `public, max-age=${Math.floor(ttl)}`;
 }

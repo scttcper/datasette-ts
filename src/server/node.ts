@@ -12,14 +12,16 @@ type NodeServerOptions = {
   auth: AuthManager;
   port?: number;
   hostname?: string;
+  hashUrls?: boolean;
 };
 
 export function startNodeServer(options: NodeServerOptions) {
-  const { registry, auth, port = 8001, hostname = "127.0.0.1" } = options;
+  const { registry, auth, port = 8001, hostname = "127.0.0.1", hashUrls } = options;
   const assetsRoot = resolveAssetsRoot(import.meta.url);
   const assets = createNodeAssetLoader(assetsRoot);
   const appCssHash = computeAppCssHash(assetsRoot);
-  const app = createApp(registry, assets, auth, { appCssHash });
+  const resolvedHashUrls = hashUrls ?? registry.getMetadata()?.settings?.hash_urls === true;
+  const app = createApp(registry, assets, auth, { appCssHash, hashUrls: resolvedHashUrls });
   return serve({
     fetch: app.fetch,
     port,

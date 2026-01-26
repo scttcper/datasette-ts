@@ -7,6 +7,7 @@ export async function startServer(options: {
   auth: import("../core/auth.js").AuthManager;
   port?: number;
   hostname?: string;
+  hashUrls?: boolean;
 }): Promise<unknown> {
   const isBun = typeof (globalThis as BunGlobal).Bun !== "undefined";
   if (isBun) {
