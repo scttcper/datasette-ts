@@ -44,6 +44,9 @@ datasette-ts deploy cloudflare ./my.db --name my-app
 
 # Deploy with a specific Alchemy profile
 datasette-ts deploy cloudflare ./my.db --name my-app --profile prod
+
+# Deploy with metadata (robots settings, cache settings, etc.)
+datasette-ts deploy cloudflare ./my.db --metadata datasette.yml
 ```
 
 This creates a Cloudflare Worker and D1 database with your data.
@@ -56,6 +59,46 @@ datasette-ts serve --help
 datasette-ts inspect --help
 datasette-ts deploy cloudflare --help
 ```
+
+## HTTP caching
+
+Defaults to `Cache-Control: max-age=5` on all responses. You can
+override this default using a setting, or per-request using the `_ttl` query
+string parameter:
+
+```bash
+# Set the default max-age for all responses (in seconds)
+datasette-ts serve ./my.db --setting default_cache_ttl 60
+
+# Override cache behavior for a single request
+curl "http://127.0.0.1:8001/_ttl=0"
+curl "http://127.0.0.1:8001/?_ttl=120"
+```
+
+- `default_cache_ttl` of `0` disables caching by sending `Cache-Control: no-store`.
+- `_ttl=0` disables caching for that request; `_ttl=<seconds>` sets `max-age`.
+
+## Robots.txt
+
+Serve a robots.txt that blocks crawlers by default. Configure it
+via metadata:
+
+```json
+{
+	"plugins": {
+		"datasette-block-robots": {
+			"allow_only_index": true
+		}
+	}
+}
+```
+
+Options:
+- `allow_only_index`: allow indexing the homepage while blocking each database path.
+- `disallow`: custom list of paths to disallow, e.g. `["/mydb/mytable"]`.
+- `literal`: full robots.txt contents (overrides all other settings).
+
+The `/robots.txt` endpoint returns the generated file with `text/plain` content.
 
 ## Build
 
