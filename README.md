@@ -75,6 +75,28 @@ curl "http://127.0.0.1:8001/?_ttl=120"
 - `default_cache_ttl` of `0` disables caching by sending `Cache-Control: no-store`.
 - `_ttl=0` disables caching for that request; `_ttl=<seconds>` sets `max-age`.
 
+## Robots.txt
+
+Datasette TS can serve a robots.txt that blocks crawlers by default. Configure it
+via metadata:
+
+```json
+{
+	"plugins": {
+		"datasette-block-robots": {
+			"allow_only_index": true
+		}
+	}
+}
+```
+
+Options:
+- `allow_only_index`: allow indexing the homepage while blocking each database path.
+- `disallow`: custom list of paths to disallow, e.g. `["/mydb/mytable"]`.
+- `literal`: full robots.txt contents (overrides all other settings).
+
+The `/robots.txt` endpoint returns the generated file with `text/plain` content.
+
 ## Build
 
 ```bash
