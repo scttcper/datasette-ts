@@ -14,6 +14,7 @@ export type Metadata = {
   about_url?: string;
   databases?: Record<string, DatabaseMetadata>;
   plugins?: PluginsMetadata;
+  settings?: SettingsMetadata;
 };
 
 export type PluginsMetadata = {
@@ -25,6 +26,11 @@ export type DatasetteBlockRobotsConfig = {
   allow_only_index?: boolean;
   disallow?: string[];
   literal?: string;
+};
+
+export type SettingsMetadata = {
+  default_cache_ttl?: number;
+  [key: string]: unknown;
 };
 
 export type DatabaseMetadata = {

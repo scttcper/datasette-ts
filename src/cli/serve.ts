@@ -17,6 +17,7 @@ type CliOptions = {
   hostname?: string;
   root?: boolean;
   mutable?: boolean;
+  settings?: Record<string, string>;
 };
 
 export async function runServeCommand(args: string[]): Promise<void> {
@@ -94,6 +95,7 @@ async function parseArgs(args: string[]): Promise<CliOptions> {
   let inspectFile: string | undefined;
   let root = false;
   let mutable = true;
+  const settings: Record<string, string> = {};
 
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
@@ -137,6 +139,19 @@ async function parseArgs(args: string[]): Promise<CliOptions> {
       }
       continue;
     }
+    if (parsedArg?.key === "setting") {
+      const { key, value, consumed } = parseSettingArg(
+        parsedArg.value,
+        args,
+        index,
+        arg.includes("="),
+      );
+      if (key && value !== undefined) {
+        settings[key] = value;
+        index += consumed;
+      }
+      continue;
+    }
     if (arg === "--root") {
       root = true;
       continue;
@@ -162,6 +177,7 @@ async function parseArgs(args: string[]): Promise<CliOptions> {
   }));
 
   const metadata = await loadMetadata(metadataFile);
+  const mergedMetadata = mergeSettings(metadata, settings);
   if (!inspectFile) {
     const defaultInspect = join(process.cwd(), "inspect-data.json");
     try {
@@ -180,10 +196,13 @@ async function parseArgs(args: string[]): Promise<CliOptions> {
     result.hostname = hostname;
   }
   if (metadata !== undefined) {
-    result.metadata = metadata;
+    result.metadata = mergedMetadata;
   }
   if (inspectData !== undefined) {
     result.inspectData = inspectData;
+  }
+  if (Object.keys(settings).length > 0) {
+    result.settings = settings;
   }
   return result;
 }
@@ -210,4 +229,50 @@ function parseNamedArg(
     return { key, value };
   }
   return { key, value: nextValue };
+}
+
+function parseSettingArg(
+  value: string | undefined,
+  args: string[],
+  index: number,
+  inlineArg: boolean,
+): { key: string | null; value: string | undefined; consumed: number } {
+  if (!value) {
+    return { key: null, value: undefined, consumed: 0 };
+  }
+  const inline = value.split("=");
+  if (inline.length >= 2) {
+    const [key, ...rest] = inline;
+    return { key, value: rest.join("="), consumed: inlineArg ? 0 : 1 };
+  }
+  const nextValue = args[index + 2];
+  return { key: value, value: nextValue, consumed: 1 };
+}
+
+function mergeSettings(
+  metadata: Awaited<ReturnType<typeof loadMetadata>> | null,
+  settings: Record<string, string>,
+): Awaited<ReturnType<typeof loadMetadata>> | null {
+  if (!metadata && Object.keys(settings).length === 0) {
+    return metadata;
+  }
+  const result = metadata ? { ...metadata } : {};
+  if (Object.keys(settings).length === 0) {
+    return result;
+  }
+  const existingSettings =
+    result.settings && typeof result.settings === "object" ? result.settings : {};
+  result.settings = { ...existingSettings };
+  for (const [key, value] of Object.entries(settings)) {
+    result.settings[key] = coerceSettingValue(value);
+  }
+  return result;
+}
+
+function coerceSettingValue(value: string): number | string {
+  const numberValue = Number(value);
+  if (Number.isFinite(numberValue)) {
+    return numberValue;
+  }
+  return value;
 }

@@ -57,10 +57,19 @@ export function createApp(
     }
     c.set("hashContext", resolution.context);
     await next();
-    if (resolution.context.cacheControl) {
-      const headers = c.res.headers;
-      if (!headers.has("cache-control")) {
-        headers.set("cache-control", resolution.context.cacheControl);
+    const headers = c.res.headers;
+    const ttlOverride = parseTtlOverride(url.searchParams.get("_ttl"));
+    if (ttlOverride) {
+      headers.set("cache-control", ttlOverride);
+      return;
+    }
+    if (resolution.context.cacheControl && !headers.has("cache-control")) {
+      headers.set("cache-control", resolution.context.cacheControl);
+    }
+    if (!headers.has("cache-control")) {
+      const defaultTtl = resolveDefaultCacheTtl(registry.getMetadata());
+      if (defaultTtl !== null) {
+        headers.set("cache-control", defaultTtl);
       }
     }
   });
@@ -202,4 +211,32 @@ export function createApp(
   });
 
   return app;
+}
+
+function parseTtlOverride(value: string | null): string | null {
+  if (value == null) {
+    return null;
+  }
+  const ttl = Number(value);
+  if (!Number.isFinite(ttl) || ttl < 0) {
+    return null;
+  }
+  if (ttl === 0) {
+    return "no-store";
+  }
+  return `max-age=${Math.floor(ttl)}`;
+}
+
+function resolveDefaultCacheTtl(
+  metadata: ReturnType<DatabaseRegistry["getMetadata"]>,
+): string | null {
+  const configured = metadata?.settings?.default_cache_ttl;
+  const ttl = configured === undefined ? 5 : Number(configured);
+  if (!Number.isFinite(ttl) || ttl < 0) {
+    return null;
+  }
+  if (ttl === 0) {
+    return "no-store";
+  }
+  return `max-age=${Math.floor(ttl)}`;
 }

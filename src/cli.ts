@@ -130,6 +130,7 @@ Options:
   --host <hostname>       Hostname to bind (default: 127.0.0.1)
   --metadata <file>       Metadata file (datasette.yaml/json)
   --inspect-file <file>   Inspect data file
+  --setting <name> <value> Datasette setting override
   --root                  Enable root token login
   --immutable, -i         Open databases in read-only mode
   --mutable               Open databases in mutable mode`);

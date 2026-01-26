@@ -57,6 +57,24 @@ datasette-ts inspect --help
 datasette-ts deploy cloudflare --help
 ```
 
+## HTTP caching
+
+Datasette TS defaults to `Cache-Control: max-age=5` on all responses. You can
+override this default using a setting, or per-request using the `_ttl` query
+string parameter:
+
+```bash
+# Set the default max-age for all responses (in seconds)
+datasette-ts serve ./my.db --setting default_cache_ttl 60
+
+# Override cache behavior for a single request
+curl "http://127.0.0.1:8001/_ttl=0"
+curl "http://127.0.0.1:8001/?_ttl=120"
+```
+
+- `default_cache_ttl` of `0` disables caching by sending `Cache-Control: no-store`.
+- `_ttl=0` disables caching for that request; `_ttl=<seconds>` sets `max-age`.
+
 ## Build
 
 ```bash
