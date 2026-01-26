@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-
+import { etag } from "hono/etag";
 import { jsxRenderer } from "hono/jsx-renderer";
 
 import { createApiHandler } from "../http/handler.js";
@@ -45,6 +45,8 @@ export function createApp(
       ? { defaultCacheTtlSeconds: options.defaultCacheTtlHashedSeconds }
       : {}),
   };
+
+  app.use("*", etag());
 
   app.use("*", async (c, next) => {
     const url = new URL(c.req.url);
